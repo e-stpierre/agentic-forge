@@ -243,6 +243,10 @@ steps:
       ```
 
       Do NOT output the completion JSON until every milestone is genuinely finished.
+      If a milestone is blocked on a decision only a human can make, output instead:
+      ```json
+      {"ralph_failed": true, "reason": "<what blocks it and what would unblock it>"}
+      ```
 
       Current iteration state is tracked in {{ output_dir }}/ralph-implement-incrementally.md
 
@@ -257,6 +261,11 @@ steps:
 
     # Create checkpoint after loop completes
     checkpoint: true
+
+    # Completion JSON that also reports "isSuccess": false fails the loop, like ralph_failed.
+    # A usage limit that af cannot wait out (usageLimit.maxWaitMinutes) stops the loop:
+    # `af resume` reruns the cut iteration with a note before its prompt that gives the
+    # stop and resume times and says the gap was idle, so the agent continues the work.
 
     # Optional: End an iteration that runs longer than this, in minutes (off by default).
     # The loop then starts the next iteration, which resumes the work from the working tree.

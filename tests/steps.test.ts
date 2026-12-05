@@ -789,6 +789,9 @@ describe("Step timeouts and end reasons", () => {
 		expect(records.map((r) => r.endKind)).toEqual(["timeout", "completed"]);
 		expect(records[0].reason).toBe("timed out after 30 min (step timeout-minutes)");
 		expect(records[1].usage?.peakContextTokens).toBe(120_000);
+		expect(Date.parse(records[1].endedAt ?? "")).toBeGreaterThanOrEqual(
+			Date.parse(records[1].startedAt),
+		);
 	});
 
 	it("stops at a usage limit without using up iterations, keeping the loop resumable", async () => {

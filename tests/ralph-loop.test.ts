@@ -374,6 +374,14 @@ describe("findInterruptedIteration", () => {
 		expect(found?.stoppedAt.toISOString()).toBe("2026-12-05T06:55:22.994Z");
 	});
 
+	it("uses the recorded end time, which covers earlier attempts and waits", () => {
+		const found = findInterruptedIteration(
+			[{ ...record(5, "usage-limit"), endedAt: "2026-12-05T08:32:27.951Z" }],
+			5,
+		);
+		expect(found?.stoppedAt.toISOString()).toBe("2026-12-05T08:32:27.951Z");
+	});
+
 	it("returns null for a completed iteration or another iteration", () => {
 		expect(findInterruptedIteration([record(5, "completed")], 5)).toBeNull();
 		expect(findInterruptedIteration([record(4, "usage-limit")], 5)).toBeNull();

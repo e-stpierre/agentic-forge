@@ -179,6 +179,7 @@ export class RalphLoopStepExecutor extends StepExecutor {
 			appendRalphIterationRecord(step.name, outputDir, {
 				iteration,
 				startedAt: iterationStartedAt,
+				endedAt: new Date().toISOString(),
 				durationMs: result.durationMs ?? null,
 				endKind: result.endKind ?? (result.success ? "completed" : "error"),
 				reason,

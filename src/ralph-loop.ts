@@ -113,6 +113,9 @@ export function deleteRalphState(workflowId: string, stepName: string, outputDir
 export interface RalphIterationRecord {
 	iteration: number;
 	startedAt: string;
+	/** When the iteration ended, usage limit waits and reruns included (absent in older records). */
+	endedAt?: string;
+	/** Duration of the last runtime call only, not of earlier attempts or waits. */
 	durationMs: number | null;
 	endKind: string;
 	reason: string;
@@ -172,9 +175,13 @@ export function findInterruptedIteration(
 	if (!last || last.iteration !== iteration || !INTERRUPTED_END_KINDS.has(last.endKind)) {
 		return null;
 	}
-	const started = Date.parse(last.startedAt);
-	if (!Number.isFinite(started)) return null;
-	return { reason: last.reason, stoppedAt: new Date(started + (last.durationMs ?? 0)) };
+	// endedAt covers every attempt of the iteration; startedAt plus the duration
+	// of the last call is the fallback for records written before it existed
+	const ended = last.endedAt
+		? Date.parse(last.endedAt)
+		: Date.parse(last.startedAt) + (last.durationMs ?? 0);
+	if (!Number.isFinite(ended)) return null;
+	return { reason: last.reason, stoppedAt: new Date(ended) };
 }
 
 // --- Internal helpers ---
