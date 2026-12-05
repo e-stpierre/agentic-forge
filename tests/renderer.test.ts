@@ -348,3 +348,45 @@ describe("renderWorkflowOutput", () => {
 		expect(readFileSync(outputPath, "utf-8")).toBe("Value: test");
 	});
 });
+
+describe("bundled report templates", () => {
+	const bundledDir = path.join(__dirname, "..", "src", "templates");
+	const steps = {
+		"iterative-task": {
+			status: "completed",
+			output_summary: "Completed in 5 iterations",
+			error: null,
+			output: "Final answer",
+		},
+		"fix-bugs": { status: "failed", output_summary: "", error: "usage limit reached" },
+	};
+	const context = buildTemplateContext(
+		"ralph-loop",
+		"wf-1",
+		"2026-12-05T01:54:52Z",
+		"2026-12-05T17:33:56Z",
+		steps,
+		[],
+		[],
+		[],
+		{ task: "Ship the milestone" },
+	);
+
+	it.each(["ralph-report.md.j2", "implementation-report.md.j2", "analysis-summary.md.j2"])(
+		"renders %s over the step outputs",
+		(template) => {
+			const outputPath = path.join(tempDir, `${template}.md`);
+			renderWorkflowOutput(template, outputPath, context, [bundledDir]);
+			expect(existsSync(outputPath)).toBe(true);
+		},
+	);
+
+	it("lists each step of the ralph report with its summary or error", () => {
+		const outputPath = path.join(tempDir, "ralph-report.md");
+		renderWorkflowOutput("ralph-report.md.j2", outputPath, context, [bundledDir]);
+		const report = readFileSync(outputPath, "utf-8");
+		expect(report).toContain("| iterative-task | completed | Completed in 5 iterations |");
+		expect(report).toContain("| fix-bugs | failed | usage limit reached |");
+		expect(report).toContain("Final answer");
+	});
+});

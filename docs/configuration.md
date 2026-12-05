@@ -128,18 +128,19 @@ Controls parallel execution behavior.
 
 What to do when the coding agent reports a usage limit, such as the Claude 5-hour or weekly limit, or the Codex usage limit.
 
-| Key                              | Type    | Default | Description                                                            |
-| -------------------------------- | ------- | ------- | ---------------------------------------------------------------------- |
-| `usageLimit.wait`                | boolean | `true`  | Wait for the limit to reset, then run the same call again              |
-| `usageLimit.maxWaitMinutes`      | number  | `360`   | Longest wait; a later reset stops the workflow instead                 |
-| `usageLimit.bufferMinutes`       | number  | `5`     | Minutes added after the reset time, so the call starts after the reset |
-| `usageLimit.fallbackWaitMinutes` | number  | `30`    | Wait used when the reset time cannot be read from the agent's message  |
+| Key                              | Type             | Default | Description                                                                                               |
+| -------------------------------- | ---------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `usageLimit.wait`                | boolean          | `true`  | Wait for the limit to reset, then run the same call again                                                 |
+| `usageLimit.maxWaitMinutes`      | number or `null` | `360`   | Longest wait; a later reset stops the workflow instead. `null`: wait for any reset, a weekly one included |
+| `usageLimit.bufferMinutes`       | number           | `5`     | Minutes added after the reset time, so the call starts after the reset                                    |
+| `usageLimit.fallbackWaitMinutes` | number           | `30`    | Wait used when the reset time cannot be read from the agent's message                                     |
 
 How it works:
 
 - af reads the limit and its reset time from the agent's output (the `resetsAt` timestamp, or messages such as `resets 2:30am (America/Toronto)` or `try again in 2 hours`)
 - It logs and prints the resume time, sleeps until the reset plus `bufferMinutes`, then runs the same call again. The wait does not count as a retry or a ralph iteration
-- When the reset is further away than `maxWaitMinutes` (typically a weekly limit), past the workflow timeout, or when `wait` is `false`, the workflow stops with the reset time in its error. Run `af resume <workflow-id>` after the reset to continue: a ralph loop resumes at the iteration the limit stopped
+- The call that runs again starts in a fresh session, with a note before its prompt: when the earlier run stopped, when this one started, and that the time between was idle. The agent continues from the working tree instead of starting over, and a tool it resumes can leave the idle gap out of its own time budget
+- When the reset is further away than `maxWaitMinutes` (typically a weekly limit), past the workflow timeout, or when `wait` is `false`, the workflow stops with the reset time in its error. Run `af resume <workflow-id>` after the reset to continue: a ralph loop resumes at the iteration the limit stopped, with the same interruption note before its prompt. To wait out a weekly limit unattended instead, set `maxWaitMinutes` to `null` (`af config set usageLimit.maxWaitMinutes null`)
 - After three waits in a row that do not clear the limit, the workflow stops
 - Interrupting a wait with Ctrl+C is safe: `af resume <workflow-id>` continues from the same step
 

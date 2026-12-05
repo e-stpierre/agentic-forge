@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1
+
+- A call that runs again after a usage limit wait, and a ralph iteration that `af resume` runs again after a usage limit or the workflow timeout, now gets a note before its prompt: when the earlier run stopped, when this one started, and that the gap was idle. The agent continues the earlier work, and a tool it resumes can leave the idle time out of its own time budget
+- `usageLimit.maxWaitMinutes` accepts `null` to wait for any reset, a weekly one included; `af config set` now parses `null`
+- A ralph completion signal that also reports `"isSuccess": false` now fails the loop with the agent's context instead of reporting it completed, and the failure signal guidance covers a task blocked on a human
+- Fixed the orchestrated ralph loop: a usage limit was reported as `Max iterations reached` and closed the loop so `af resume` could not continue it, and the `ralph_failed` signal was ignored
+- Fixed the `ralph-report`, `implementation-report` and `analysis-summary` output templates, which failed to render (`Unable to call steps["items"]`); the ralph report table also had one more column than cells
+
 ## 0.12.0
 
 - **Breaking:** Timeouts are now opt-in: a step without `timeout-minutes` has no timeout, replacing the hidden defaults of 30 minutes for ralph-loop and 60 minutes for prompt steps

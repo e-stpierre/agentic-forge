@@ -92,7 +92,7 @@ describe("runRuntime", () => {
 		const adapter = scriptAdapter(limitThenSuccessScript(path.join(dir, "count")));
 		const notices: string[] = [];
 		const result = await runRuntime(adapter, {
-			prompt: "",
+			prompt: "Do the task",
 			onNotice: (_level, message) => notices.push(message),
 		});
 		expect(result.success).toBe(true);
@@ -102,6 +102,9 @@ describe("runRuntime", () => {
 		expect(sleeps[0]).toBeGreaterThan(14 * 60_000);
 		expect(sleeps[0]).toBeLessThanOrEqual(15 * 60_000);
 		expect(notices[0]).toContain("Usage limit reached");
+		// The call after the wait is told it resumes an interrupted run
+		expect(result.prompt).toContain("Resumed after an interruption");
+		expect(result.prompt).toContain("(usage limit)");
 	});
 
 	it("returns the usage limit without waiting when the reset is past the maximum wait", async () => {

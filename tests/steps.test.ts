@@ -789,6 +789,9 @@ describe("Step timeouts and end reasons", () => {
 		expect(records.map((r) => r.endKind)).toEqual(["timeout", "completed"]);
 		expect(records[0].reason).toBe("timed out after 30 min (step timeout-minutes)");
 		expect(records[1].usage?.peakContextTokens).toBe(120_000);
+		expect(Date.parse(records[1].endedAt ?? "")).toBeGreaterThanOrEqual(
+			Date.parse(records[1].startedAt),
+		);
 	});
 
 	it("stops at a usage limit without using up iterations, keeping the loop resumable", async () => {
@@ -812,6 +815,35 @@ describe("Step timeouts and end reasons", () => {
 		const state = loadRalphState("test-workflow-id", "loop", tempDir);
 		expect(state?.active).toBe(true);
 		expect(state?.iteration).toBe(1);
+	});
+
+	it("tells the resumed iteration it was cut off by the usage limit", async () => {
+		mockRunRuntime.mockResolvedValueOnce(
+			failed("usage-limit", {
+				durationMs: 2000,
+				usageLimit: { resetsAt: null, limitType: "seven_day", message: "weekly limit" },
+			}),
+		);
+		await runRalph(ralphStep());
+		mockRunRuntime.mockResolvedValueOnce(done);
+		const { result } = await runRalph(ralphStep());
+		expect(result.success).toBe(true);
+		const resumedPrompt = mockRunRuntime.mock.calls[1][1].prompt as string;
+		expect(resumedPrompt.startsWith("## Resumed after an interruption")).toBe(true);
+		expect(resumedPrompt).toContain("usage limit reached");
+		expect(resumedPrompt).toContain("Iteration 1/5");
+	});
+
+	it("fails the loop when the completion reports isSuccess false", async () => {
+		mockRunRuntime.mockResolvedValue({
+			...done,
+			stdout:
+				'{"isSuccess": false, "context": "blocked on a halt", "ralph_complete": true, "promise": "DONE"}',
+		});
+		const { result, progress } = await runRalph(ralphStep());
+		expect(result.success).toBe(false);
+		expect(result.error).toBe("Ralph loop failed: blocked on a halt");
+		expect(progress.status).toBe("failed");
 	});
 
 	it("stops after two quick failures in a row", async () => {

@@ -9,12 +9,12 @@ This report summarizes the results of running {{ analysis_steps | length }} anal
 
 | Analysis | Status | Summary |
 |----------|--------|---------|
-{%- for step_name, step in analysis_steps.items() %}
+{%- for step_name, step in analysis_steps %}
 | {{ step_name | replace('analyze-', '') | title }} | {{ step.status }} | {{ step.output_summary | default('-') }} |
 {%- endfor %}
 
 ## Analysis Details
-{% for step_name, step in analysis_steps.items() %}
+{% for step_name, step in analysis_steps %}
 ### {{ step_name | replace('analyze-', '') | title }} Analysis
 
 **Status**: {{ step.status }}
@@ -35,7 +35,7 @@ Autofix was enabled at severity level: **{{ inputs.autofix }}**
 
 | Type | Fix Status |
 |------|------------|
-{%- for step_name, step in fix_steps.items() %}
+{%- for step_name, step in fix_steps %}
 | {{ step_name | replace('fix-', '') | replace('apply-', '') | replace('-fixes', '') | title }} | {{ step.status }} |
 {%- endfor %}
 {% endif %}

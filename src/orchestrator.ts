@@ -650,6 +650,8 @@ export class WorkflowOrchestrator {
 		const printOutput = console.level === OutputLevel.ALL;
 		let finalOutput = "";
 		let completed = false;
+		// Why the loop stopped early: a usage limit (still resumable) or a failure signal
+		let stopError: string | null = null;
 
 		while (state.iteration <= maxIterations && !this._shutdownRequested) {
 			logger.info(step.name, `Ralph iteration ${state.iteration}/${maxIterations}`);
@@ -697,7 +699,9 @@ export class WorkflowOrchestrator {
 				});
 				console.ralphIteration(step.name, state.iteration, maxIterations, `Failed: ${reason}`);
 				if (result.endKind === "usage-limit") {
-					// Stop without using up the remaining iterations
+					// Stop without using up the remaining iterations; the ralph state
+					// stays active so `af resume` continues from this iteration
+					stopError = `Ralph loop stopped at iteration ${state.iteration}: ${reason}`;
 					break;
 				}
 				const newState = updateRalphIteration(progress.workflowId, step.name, ralphOutputDir);
@@ -710,6 +714,13 @@ export class WorkflowOrchestrator {
 			console.ralphIteration(step.name, state.iteration, maxIterations, iterationSummary);
 
 			const completionResult = detectCompletionPromise(result.stdout, completionPromise);
+
+			if (completionResult.isFailed) {
+				stopError = `Ralph loop failed: ${completionResult.failureReason}`;
+				finalOutput = result.stdout;
+				deactivateRalphState(progress.workflowId, step.name, ralphOutputDir);
+				break;
+			}
 
 			if (completionResult.isComplete && completionResult.promiseMatched) {
 				logger.info(step.name, `Completion promise matched after ${state.iteration} iterations`);
@@ -746,6 +757,10 @@ export class WorkflowOrchestrator {
 				finalOutput,
 			);
 			console.ralphComplete(step.name, state.iteration, maxIterations);
+		} else if (stopError) {
+			logger.error(step.name, stopError);
+			console.stepFailed(step.name, stopError);
+			updateStepFailed(progress, step.name, stopError);
 		} else if (this._shutdownRequested) {
 			logger.info(step.name, "Ralph loop interrupted by shutdown");
 			console.warning("Ralph loop interrupted by shutdown");

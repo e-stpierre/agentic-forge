@@ -22,15 +22,15 @@ _No task description provided_
 
 ## Loop Execution
 
-| Step | Status | Iterations | Summary |
-|------|--------|------------|---------|
-{% for step_name, step in steps.items() %}
-| {{ step_name }} | {{ step.status }} | {{ step.output_summary | default('-') | truncate(80) }} |
+| Step | Status | Summary |
+|------|--------|---------|
+{% for step_name, step in steps %}
+| {{ step_name }} | {{ step.status }} | {{ (step.output_summary or step.error or '-') | truncate(80) }} |
 {% endfor %}
 
 ## Final Output
 
-{% for step_name, step in steps.items() %}
+{% for step_name, step in steps %}
 {% if step.output %}
 ### {{ step_name }}
 

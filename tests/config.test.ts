@@ -316,6 +316,12 @@ describe("Config values", () => {
 		expect(value).toBe(false);
 	});
 
+	it("should parse null value", () => {
+		setConfigValue("usageLimit.maxWaitMinutes", "null", undefined, tempDir);
+		const value = getConfigValue("usageLimit.maxWaitMinutes", tempDir);
+		expect(value).toBeNull();
+	});
+
 	it("should parse integer value", () => {
 		setConfigValue("defaults.maxRetry", "10", undefined, tempDir);
 		const value = getConfigValue("defaults.maxRetry", tempDir);

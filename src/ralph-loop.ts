@@ -113,6 +113,9 @@ export function deleteRalphState(workflowId: string, stepName: string, outputDir
 export interface RalphIterationRecord {
 	iteration: number;
 	startedAt: string;
+	/** When the iteration ended, usage limit waits and reruns included (absent in older records). */
+	endedAt?: string;
+	/** Duration of the last runtime call only, not of earlier attempts or waits. */
 	durationMs: number | null;
 	endKind: string;
 	reason: string;
@@ -155,6 +158,30 @@ export function readRalphIterationRecords(
 				return [];
 			}
 		});
+}
+
+/** End kinds that cut an iteration off before the agent finished it. */
+const INTERRUPTED_END_KINDS = new Set(["usage-limit", "workflow-timeout"]);
+
+/**
+ * The interruption of `iteration` when it was the last iteration recorded and
+ * a usage limit or the workflow timeout cut it off: `af resume` runs it again.
+ */
+export function findInterruptedIteration(
+	records: RalphIterationRecord[],
+	iteration: number,
+): { reason: string; stoppedAt: Date } | null {
+	const last = records.at(-1);
+	if (!last || last.iteration !== iteration || !INTERRUPTED_END_KINDS.has(last.endKind)) {
+		return null;
+	}
+	// endedAt covers every attempt of the iteration; startedAt plus the duration
+	// of the last call is the fallback for records written before it existed
+	const ended = last.endedAt
+		? Date.parse(last.endedAt)
+		: Date.parse(last.startedAt) + (last.durationMs ?? 0);
+	if (!Number.isFinite(ended)) return null;
+	return { reason: last.reason, stoppedAt: new Date(ended) };
 }
 
 // --- Internal helpers ---
@@ -239,6 +266,23 @@ export function detectCompletionPromise(output: string, expectedPromise: string)
 				const data = JSON.parse(match[1].trim());
 				if (typeof data !== "object" || data === null) continue;
 
+				// A completion that reports failure (isSuccess: false, the session
+				// output contract) ended blocked or unsuccessful: not a success
+				if (data.ralph_complete && data.isSuccess === false) {
+					return {
+						isComplete: true,
+						promiseMatched: false,
+						promiseValue: String(data.promise ?? ""),
+						output,
+						isFailed: true,
+						failureReason: String(
+							data.context ||
+								data.reason ||
+								"the agent ended the task unsuccessful (isSuccess: false)",
+						),
+					};
+				}
+
 				// Check for completion signal
 				if (data.ralph_complete) {
 					const promiseValue = String(data.promise ?? "");
@@ -303,7 +347,7 @@ When your task is FULLY complete, output a JSON block:
 \`\`\`
 
 **Failure Signal:**
-Only output this after exhausting ALL alternatives (see retry rules below):
+Output this when the task cannot go on without a human (blocked on a decision or an external failure), or for a failing tool only after exhausting ALL alternatives (see retry rules below). A task that ended blocked or unsuccessful gets this signal, never the completion signal:
 \`\`\`json
 {
   "ralph_failed": true,

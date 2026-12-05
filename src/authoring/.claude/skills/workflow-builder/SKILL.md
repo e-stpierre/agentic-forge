@@ -121,16 +121,16 @@ Priority: step `model` > `settings.model` > config default (`claude.model` / `co
 
 ### Common Debugging Issues
 
-| Symptom                                | Likely Cause                                   | Fix                                                              |
-| -------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------- |
-| "Missing required variable"            | Variable not passed via CLI                    | Add `name=value` arg, `--var "name=value"`, or set `default`     |
-| Conditional always takes else          | Condition expression evaluates to falsy        | Check Nunjucks expression syntax and variable names              |
-| Ralph loop never completes             | Completion JSON not output or promise mismatch | Verify `completion-promise` matches the `promise` field in JSON  |
-| Template variable shows as `{{ ... }}` | Undefined variable in lenient mode             | Define the variable or enable `strict-mode: true` to catch early |
-| Step or workflow timed out             | Task exceeds `timeout-minutes`                 | Raise or remove the step or workflow `timeout-minutes`           |
-| Workflow stopped on a usage limit      | Limit resets after `usageLimit.maxWaitMinutes` | Run `af resume <workflow-id>` after the reset, or raise the cap  |
-| "Nested parallel steps not allowed"    | Parallel step inside another parallel          | Flatten structure or use serial inside parallel                  |
-| Model error from runtime (e.g. codex)  | Step inherits default model from wrong runtime | Add explicit `model` to steps that use a non-default runtime     |
+| Symptom                                | Likely Cause                                   | Fix                                                                              |
+| -------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- |
+| "Missing required variable"            | Variable not passed via CLI                    | Add `name=value` arg, `--var "name=value"`, or set `default`                     |
+| Conditional always takes else          | Condition expression evaluates to falsy        | Check Nunjucks expression syntax and variable names                              |
+| Ralph loop never completes             | Completion JSON not output or promise mismatch | Verify `completion-promise` matches the `promise` field in JSON                  |
+| Template variable shows as `{{ ... }}` | Undefined variable in lenient mode             | Define the variable or enable `strict-mode: true` to catch early                 |
+| Step or workflow timed out             | Task exceeds `timeout-minutes`                 | Raise or remove the step or workflow `timeout-minutes`                           |
+| Workflow stopped on a usage limit      | Limit resets after `usageLimit.maxWaitMinutes` | Run `af resume <workflow-id>` after the reset, or raise the cap (`null`: no cap) |
+| "Nested parallel steps not allowed"    | Parallel step inside another parallel          | Flatten structure or use serial inside parallel                                  |
+| Model error from runtime (e.g. codex)  | Step inherits default model from wrong runtime | Add explicit `model` to steps that use a non-default runtime                     |
 
 ## Instructions
 

@@ -9,6 +9,7 @@ import {
 	DEFAULT_USAGE_LIMIT_POLICY,
 	UsageLimitTracker,
 	UsageTracker,
+	buildInterruptionNote,
 	detectUsageLimitInText,
 	planUsageLimitWait,
 } from "./signals.js";
@@ -54,6 +55,7 @@ export const runnerTimers = {
  * buffer) and runs the call again, as allowed by `options.usageLimit`. A wait
  * longer than the policy's maximum, or past the workflow deadline, returns the
  * result with `endKind: "usage-limit"` so the caller can stop the workflow.
+ * The call that runs after a wait gets an interruption note before its prompt.
  */
 export async function runRuntime(
 	adapter: RuntimeAdapter,
@@ -61,9 +63,10 @@ export async function runRuntime(
 ): Promise<RuntimeResult> {
 	const policy = options.usageLimit === undefined ? DEFAULT_USAGE_LIMIT_POLICY : options.usageLimit;
 	let waits = 0;
+	let callOptions = options;
 
 	for (;;) {
-		const result = await runRuntimeOnce(adapter, options);
+		const result = await runRuntimeOnce(adapter, callOptions);
 		if (result.endKind !== "usage-limit" || !result.usageLimit) {
 			return result;
 		}
@@ -93,7 +96,10 @@ export async function runRuntime(
 		const message = `Usage limit reached: ${limit.message.split("\n")[0]}. Waiting ${minutes} min, resuming at ${resumeAt.toLocaleString()} (${resumeAt.toISOString()})`;
 		options.onNotice?.("warning", message);
 		options.console?.info(message);
+		const stoppedAt = new Date(runnerTimers.now());
 		await runnerTimers.sleep(plan.waitMs);
+		const note = buildInterruptionNote("usage limit", stoppedAt, new Date(runnerTimers.now()));
+		callOptions = { ...options, prompt: note + options.prompt };
 		options.onNotice?.("info", "Usage limit wait over, running the call again");
 		options.console?.info("Usage limit wait over, running the call again");
 	}
