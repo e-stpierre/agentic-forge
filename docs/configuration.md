@@ -83,9 +83,10 @@ Default values for workflow execution.
 | ------------------------- | ------- | ---------- | -------------------------------------------- |
 | `defaults.runtime`        | string  | `"claude"` | Default runtime: `"claude"` or `"codex"`     |
 | `defaults.maxRetry`       | number  | `3`        | Maximum retries for failed steps             |
-| `defaults.timeoutMinutes` | number  | `60`       | Workflow timeout in minutes                  |
 | `defaults.trackProgress`  | boolean | `true`     | Track workflow progress                      |
 | `defaults.terminalOutput` | string  | `"base"`   | Terminal output granularity: `base` or `all` |
+
+> **Removed:** `defaults.timeoutMinutes` is ignored. It was never enforced, yet older releases wrote `"timeoutMinutes": 60` into every global `config.json`; you can delete that key. Timeouts are now opt-in and set in the workflow with `timeout-minutes` (see [Timeouts](workflows.md#timeouts)).
 
 ### claude
 
@@ -123,9 +124,28 @@ Controls parallel execution behavior.
 | `execution.maxWorkers`             | number | `4`     | Maximum parallel workers                     |
 | `execution.pollingIntervalSeconds` | number | `5`     | Polling interval for status checks (seconds) |
 
+### usageLimit
+
+What to do when the coding agent reports a usage limit, such as the Claude 5-hour or weekly limit, or the Codex usage limit.
+
+| Key                              | Type    | Default | Description                                                            |
+| -------------------------------- | ------- | ------- | ---------------------------------------------------------------------- |
+| `usageLimit.wait`                | boolean | `true`  | Wait for the limit to reset, then run the same call again              |
+| `usageLimit.maxWaitMinutes`      | number  | `360`   | Longest wait; a later reset stops the workflow instead                 |
+| `usageLimit.bufferMinutes`       | number  | `5`     | Minutes added after the reset time, so the call starts after the reset |
+| `usageLimit.fallbackWaitMinutes` | number  | `30`    | Wait used when the reset time cannot be read from the agent's message  |
+
+How it works:
+
+- af reads the limit and its reset time from the agent's output (the `resetsAt` timestamp, or messages such as `resets 2:30am (America/Toronto)` or `try again in 2 hours`)
+- It logs and prints the resume time, sleeps until the reset plus `bufferMinutes`, then runs the same call again. The wait does not count as a retry or a ralph iteration
+- When the reset is further away than `maxWaitMinutes` (typically a weekly limit), past the workflow timeout, or when `wait` is `false`, the workflow stops with the reset time in its error. Run `af resume <workflow-id>` after the reset to continue: a ralph loop resumes at the iteration the limit stopped
+- After three waits in a row that do not clear the limit, the workflow stops
+- Interrupting a wait with Ctrl+C is safe: `af resume <workflow-id>` continues from the same step
+
 ## Example: Local Opus Configuration
 
-A project-local configuration that uses Opus as the default model, increases parallelism, stores outputs locally, enables verbose logging, and extends timeouts for complex workflows:
+A project-local configuration that uses Opus as the default model, increases parallelism, stores outputs locally, enables verbose logging, and waits up to 8 hours for a usage limit to reset:
 
 ```json
 {
@@ -139,11 +159,13 @@ A project-local configuration that uses Opus as the default model, increases par
   },
   "defaults": {
     "maxRetry": 5,
-    "timeoutMinutes": 120,
     "terminalOutput": "all"
   },
   "execution": {
     "maxWorkers": 6
+  },
+  "usageLimit": {
+    "maxWaitMinutes": 480
   }
 }
 ```
@@ -155,9 +177,9 @@ af config set outputDirectory local --local
 af config set logging.level Info --local
 af config set claude.model opus --local
 af config set defaults.maxRetry 5 --local
-af config set defaults.timeoutMinutes 120 --local
 af config set defaults.terminalOutput all --local
 af config set execution.maxWorkers 6 --local
+af config set usageLimit.maxWaitMinutes 480 --local
 ```
 
 ## Example: Codex as Default Runtime

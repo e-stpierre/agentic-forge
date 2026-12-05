@@ -155,6 +155,12 @@ af run ralph-loop --var "task=Migrate all API endpoints to v2" --var "max_iterat
 af run ralph-loop --var "task=Refactor the test suite" --var "completion_promise=ALL_TESTS_PASSING"
 ```
 
+### Iteration Log
+
+Each iteration appends a line to `ralph-iterative-task-iterations.ndjson` in the run's output directory, with why the iteration ended, its duration, and its token usage (peak context, output tokens, cache reads, and cost when the runtime reports it). Use it to check a loop against a context budget without parsing session transcripts.
+
+The loop has no timeout: an iteration runs until the agent stops. A usage limit pauses the loop until the limit resets (see [Usage Limits](#usage-limits)), and two iterations in a row that each fail in under a minute stop it.
+
 ## plan-loop
 
 Generate a checkbox-tracked plan from arbitrary input (free-form prompt, task list, or file paths), then run a Ralph loop that completes one task per iteration until every checkbox is checked.
@@ -400,6 +406,33 @@ af run permission-test-codex
 # Test with worktree
 af run permission-test-codex use_worktree=true
 ```
+
+## Timeouts
+
+Bundled workflows set no timeout: coding agents run multi-hour tasks well, and a timeout that cuts a session mid-task loses its context and its uncommitted work.
+
+Timeouts are opt-in. Add them to a custom workflow (or a copy of a bundled one) when you need a hard cap:
+
+```yaml
+settings:
+  timeout-minutes: 240 # cap one run of the workflow at 4 hours
+
+steps:
+  - name: iterative-task
+    type: ralph-loop
+    timeout-minutes: 240 # end an iteration after 4 hours; the next one resumes the work
+```
+
+- `settings.timeout-minutes` caps one run (`af run` or `af resume`). When it expires, the running call is killed and the workflow fails before its next step or iteration
+- A step's `timeout-minutes` caps each runtime call of that step. A prompt step retries per `max-retry`; a ralph-loop iteration ends and the next one starts
+- 240 minutes is the recommended value when you set one
+- The log records why each call ended, such as `timed out after 240 min (step timeout-minutes)` or `exited with code 1: <stderr>`
+
+## Usage Limits
+
+When the coding agent hits its usage limit (Claude 5-hour or weekly limit, Codex usage limit), af waits for the limit to reset plus 5 minutes, then runs the same call again. The console shows the resume time, and the wait does not count as a retry or a ralph iteration.
+
+If the reset is more than 6 hours away, the workflow stops with the reset time in its error instead of using up retries or iterations. Run `af resume <workflow-id>` after the reset to continue. The `usageLimit` settings in [Configuration](configuration.md#usagelimit) change the maximum wait, the buffer, or turn waiting off.
 
 ## Custom Workflows
 

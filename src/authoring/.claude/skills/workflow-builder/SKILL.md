@@ -49,7 +49,7 @@ Arguments: $ARGUMENTS
 1. Ask clarifying questions if the request is ambiguous
 2. Choose appropriate step types for the task
 3. Define variables for configurable values
-4. Set reasonable defaults for settings and timeouts
+4. Set reasonable defaults for settings. Leave `timeout-minutes` unset unless the user wants a hard cap (timeouts are opt-in; 240 is the recommended value when one is set)
 5. Write the YAML file to the requested location (default: project root or `agentic/workflows/`)
 
 **Update** - Modify an existing workflow YAML:
@@ -127,7 +127,8 @@ Priority: step `model` > `settings.model` > config default (`claude.model` / `co
 | Conditional always takes else          | Condition expression evaluates to falsy        | Check Nunjucks expression syntax and variable names              |
 | Ralph loop never completes             | Completion JSON not output or promise mismatch | Verify `completion-promise` matches the `promise` field in JSON  |
 | Template variable shows as `{{ ... }}` | Undefined variable in lenient mode             | Define the variable or enable `strict-mode: true` to catch early |
-| Step timeout                           | Task exceeds `timeout-minutes`                 | Increase step or workflow `timeout-minutes`                      |
+| Step or workflow timed out             | Task exceeds `timeout-minutes`                 | Raise or remove the step or workflow `timeout-minutes`           |
+| Workflow stopped on a usage limit      | Limit resets after `usageLimit.maxWaitMinutes` | Run `af resume <workflow-id>` after the reset, or raise the cap  |
 | "Nested parallel steps not allowed"    | Parallel step inside another parallel          | Flatten structure or use serial inside parallel                  |
 | Model error from runtime (e.g. codex)  | Step inherits default model from wrong runtime | Add explicit `model` to steps that use a non-default runtime     |
 

@@ -82,6 +82,8 @@ Resume a paused or failed workflow execution from where it left off.
 af resume <workflow_id> [options]
 ```
 
+Use it to continue a workflow stopped by a usage limit that resets after the maximum wait, by its workflow timeout, or by Ctrl+C. Completed steps are skipped, and a ralph loop continues at the iteration that stopped. A resumed run gets the full workflow timeout again. See [Timeouts](workflows.md#timeouts) and [Usage Limits](workflows.md#usage-limits).
+
 ### Arguments
 
 | Argument        | Required | Description               |
