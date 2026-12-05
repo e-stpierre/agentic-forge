@@ -52,6 +52,10 @@ export class WorkflowExecutor {
 	runtimeOverride: string | null;
 	renderer: TemplateRenderer;
 	workflowSettings: WorkflowSettings | null = null;
+	/** Workflow deadline (epoch milliseconds) of the current run; null means no workflow timeout. */
+	deadline: number | null = null;
+	/** Workflow timeout of the current run in minutes; null means none. */
+	timeoutMinutes: number | null = null;
 	executors: Record<
 		string,
 		| PromptStepExecutor
@@ -243,6 +247,17 @@ export class WorkflowExecutor {
 
 		console.workflowStart(workflow.name, workflowId);
 
+		// Workflow timeout is opt-in and set only by settings.timeout-minutes in the
+		// workflow. The legacy config key defaults.timeoutMinutes is ignored: older
+		// versions wrote it (60) into every global config without ever enforcing it.
+		// The timeout counts from the start of this run (a resume gets a fresh budget).
+		const timeoutSetting = workflow.settings.timeoutMinutes;
+		this.timeoutMinutes = timeoutSetting && timeoutSetting > 0 ? timeoutSetting : null;
+		this.deadline = this.timeoutMinutes ? Date.now() + this.timeoutMinutes * 60_000 : null;
+		if (this.timeoutMinutes) {
+			logger.info("workflow", `Workflow timeout: ${this.timeoutMinutes} min`);
+		}
+
 		// Create or reuse workflow-level worktree if enabled
 		let workflowWorktree: Worktree | null = null;
 		if (worktreeEnabled && worktreeSettings) {
@@ -308,6 +323,16 @@ export class WorkflowExecutor {
 					logger.info(step.name, `Skipping already completed step: ${step.name}`);
 					console.info(`Skipping completed step: ${step.name}`);
 					continue;
+				}
+
+				if (this.deadline !== null && Date.now() >= this.deadline) {
+					const errorMsg = `Workflow timed out after ${this.timeoutMinutes} min (settings.timeout-minutes) before step '${step.name}'`;
+					logger.error("workflow", errorMsg);
+					console.stepFailed(step.name, errorMsg);
+					progress.errors.push({ step: step.name, error: errorMsg });
+					progress.status = WORKFLOW_STATUS.FAILED;
+					saveProgress(progress, outputDir);
+					break;
 				}
 
 				try {
@@ -500,6 +525,7 @@ export class WorkflowExecutor {
 			variables,
 			outputs: progress.stepOutputs,
 			cwdOverride: workflowWorktree?.path ?? null,
+			deadline: this.deadline,
 		};
 
 		const resolvedModel = resolveModel(context, step.model);

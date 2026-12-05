@@ -10,12 +10,16 @@ import { extractJson, extractSummary } from "../console.js";
 import type { WorkflowLogger } from "../logging/logger.js";
 import { WORKFLOW_STATUS, updateStepCompleted, updateStepFailed } from "../progress.js";
 import { runRuntime } from "../runtimes/process-runner.js";
+import { formatUsage } from "../runtimes/signals.js";
 import type { StepDefinition, WorkflowProgress } from "../types.js";
 import {
 	type StepContext,
 	StepExecutor,
 	type StepResult,
+	buildRuntimeLimits,
 	buildTemplateContext,
+	describeEndReason,
+	isDeadlinePassed,
 	resolveModel,
 } from "./base.js";
 
@@ -50,7 +54,7 @@ export class PromptStepExecutor extends StepExecutor {
 			}
 		}
 
-		const timeout = (step.stepTimeoutMinutes ?? 60) * 60;
+		const limits = buildRuntimeLimits(step, context, logger);
 		const defaults = context.config.defaults as Record<string, unknown> | undefined;
 		const maxRetry = step.stepMaxRetry ?? (defaults?.maxRetry as number) ?? 3;
 		const bypassPermissions =
@@ -67,7 +71,7 @@ export class PromptStepExecutor extends StepExecutor {
 				prompt,
 				cwd,
 				model: resolveModel(context, step.model) ?? undefined,
-				timeout,
+				...limits,
 				printOutput,
 				skipPermissions: bypassPermissions,
 				allowedTools,
@@ -96,26 +100,41 @@ export class PromptStepExecutor extends StepExecutor {
 
 				updateStepCompleted(progress, step.name, outputSummary, outputValue, sessionOut.sessionId);
 				console.stepComplete(step.name, outputSummary);
-				logger.info(step.name, "Step completed successfully");
+				logger.info(step.name, `Step completed successfully (${formatUsage(result.usage)})`, {
+					usage: result.usage ?? null,
+					durationMs: result.durationMs ?? null,
+				});
 				return { success: true, outputSummary, fullOutput: result.stdout };
 			}
 
-			if (attempt < maxRetry) {
-				const errorSummary = result.stderr ? extractSummary(result.stderr) : "Unknown error";
-				console.stepRetry(step.name, attempt + 1, maxRetry + 1, errorSummary);
-				logger.warning(step.name, `Attempt ${attempt + 1} failed, retrying...`, {
+			const reason = describeEndReason(result);
+
+			// A usage limit the runner did not wait out, or the workflow timeout,
+			// cannot be fixed by retrying: stop the workflow now.
+			const stopNow =
+				result.endKind === "usage-limit" ||
+				result.endKind === "workflow-timeout" ||
+				isDeadlinePassed(context);
+
+			if (attempt < maxRetry && !stopNow) {
+				console.stepRetry(step.name, attempt + 1, maxRetry + 1, reason);
+				logger.warning(step.name, `Attempt ${attempt + 1} ${reason}, retrying...`, {
 					error: result.stderr,
 				});
 				if (progress.currentStep) {
 					progress.currentStep.retryCount = attempt + 1;
 				}
 			} else {
-				const errorMsg = result.stderr || "Step failed";
-				const errorSummary = errorMsg ? extractSummary(errorMsg) : "Unknown error";
-				console.stepFailed(step.name, errorSummary);
+				const errorMsg = result.stderr ? `${reason}\n${result.stderr}` : reason;
+				console.stepFailed(step.name, reason);
 				updateStepFailed(progress, step.name, errorMsg);
 				progress.status = WORKFLOW_STATUS.FAILED;
-				logger.error(step.name, `Step failed after ${maxRetry + 1} attempts`);
+				logger.error(
+					step.name,
+					stopNow
+						? `Step stopped: ${reason}`
+						: `Step failed after ${maxRetry + 1} attempts: ${reason}`,
+				);
 				return { success: false, error: errorMsg };
 			}
 		}

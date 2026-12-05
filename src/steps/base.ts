@@ -5,6 +5,8 @@ import type { ConsoleOutput } from "../console.js";
 import type { WorkflowLogger } from "../logging/logger.js";
 import type { TemplateRenderer } from "../renderer.js";
 import type { RuntimeAdapter, RuntimeId } from "../runtimes/index.js";
+import { getUsageLimitPolicy } from "../runtimes/signals.js";
+import type { RuntimeResult, RuntimeRunOptions } from "../runtimes/types.js";
 import type { StepDefinition, WorkflowProgress, WorkflowSettings } from "../types.js";
 
 // --- Step context ---
@@ -26,6 +28,8 @@ export interface StepContext {
 	variables: Record<string, unknown>;
 	outputs: Record<string, unknown>;
 	cwdOverride?: string | null;
+	/** Workflow deadline (epoch milliseconds); null or undefined means no workflow timeout. */
+	deadline?: number | null;
 }
 
 export function buildTemplateContext(context: StepContext): Record<string, unknown> {
@@ -60,6 +64,53 @@ export function resolveModel(context: StepContext, stepModel?: string | null): s
 		getRuntimeModel(context.config, context.runtimeAdapter.id) ??
 		context.runtimeAdapter.defaultModel
 	);
+}
+
+/**
+ * Timeout, deadline and usage limit options for a runtime call of a step.
+ * Timeouts are opt-in: without `timeout-minutes` on the step there is no step timeout.
+ */
+export function buildRuntimeLimits(
+	step: StepDefinition,
+	context: StepContext,
+	logger: WorkflowLogger,
+): Pick<RuntimeRunOptions, "timeout" | "deadline" | "usageLimit" | "onNotice"> {
+	return {
+		timeout: step.stepTimeoutMinutes ? step.stepTimeoutMinutes * 60 : null,
+		deadline: context.deadline ?? null,
+		usageLimit: getUsageLimitPolicy(context.config),
+		onNotice: (level, message) => {
+			if (level === "warning") logger.warning(step.name, message);
+			else logger.info(step.name, message);
+		},
+	};
+}
+
+/** True when the workflow deadline has passed. */
+export function isDeadlinePassed(context: StepContext, now: number = Date.now()): boolean {
+	return context.deadline != null && now >= context.deadline;
+}
+
+/** One-line reason a runtime call ended, for logs and error messages. */
+export function describeEndReason(result: RuntimeResult): string {
+	const stderrTail = result.stderr ? result.stderr.trim().split(/\r?\n/).slice(-3).join(" | ") : "";
+	switch (result.endKind) {
+		case "completed":
+			return "completed";
+		case "timeout":
+			return `timed out after ${result.timeoutMinutes ?? "?"} min (step timeout-minutes)`;
+		case "workflow-timeout":
+			return "stopped by the workflow timeout (settings.timeout-minutes)";
+		case "usage-limit": {
+			const limit = result.usageLimit;
+			const resets = limit?.resetsAt ? new Date(limit.resetsAt).toISOString() : "unknown";
+			return `usage limit reached (${limit?.message.split("\n")[0] ?? "no message"}; resets at ${resets})`;
+		}
+		case "spawn-error":
+			return `could not start the runtime: ${stderrTail || "unknown error"}`;
+		default:
+			return `exited with code ${result.returncode}${stderrTail ? `: ${stderrTail}` : " with no error output"}`;
+	}
 }
 
 // --- Step result ---

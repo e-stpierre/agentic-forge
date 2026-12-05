@@ -700,3 +700,180 @@ describe("RalphLoopStepExecutor cwdOverride", () => {
 		expect(callArgs.cwd).toBe(tempDir);
 	});
 });
+
+describe("Step timeouts and end reasons", () => {
+	function ralphStep(overrides: Partial<StepDefinition> = {}): StepDefinition {
+		return makeStepDef({
+			name: "loop",
+			type: "ralph-loop",
+			prompt: "Do the next unit",
+			maxIterations: 5,
+			completionPromise: "DONE",
+			...overrides,
+		});
+	}
+
+	function failed(endKind: string, extra: Partial<RuntimeResult> = {}): Partial<RuntimeResult> {
+		return {
+			success: false,
+			returncode: 1,
+			stdout: "",
+			stderr: "",
+			sessionOutput: { isSuccess: false, context: "", sessionId: null } as SessionOutput,
+			endKind: endKind as RuntimeResult["endKind"],
+			durationMs: 10 * 60_000,
+			...extra,
+		};
+	}
+
+	const done = {
+		success: true,
+		returncode: 0,
+		stdout: '{"ralph_complete": true, "promise": "DONE"}',
+		stderr: "",
+		sessionOutput: { isSuccess: true, context: "Done", sessionId: null },
+		endKind: "completed",
+		durationMs: 60_000,
+		usage: {
+			inputTokens: 1,
+			outputTokens: 2000,
+			cacheReadTokens: 3000,
+			cacheCreationTokens: 4,
+			peakContextTokens: 120_000,
+			costUsd: null,
+			turns: 3,
+		},
+	};
+
+	async function runRalph(step: StepDefinition, context = createStepContext()) {
+		const progress = createWorkflowProgress();
+		const consoleOut = new ConsoleOutput(createMockStream());
+		const result = await new RalphLoopStepExecutor().execute(
+			step,
+			progress,
+			context,
+			mockLogger,
+			consoleOut,
+		);
+		return { result, progress };
+	}
+
+	it("passes no step timeout when timeout-minutes is not set", async () => {
+		mockRunRuntime.mockResolvedValue(done);
+		await runRalph(ralphStep());
+		const options = mockRunRuntime.mock.calls[0][1];
+		expect(options.timeout).toBeNull();
+		expect(options.deadline).toBeNull();
+		expect(options.usageLimit.wait).toBe(true);
+	});
+
+	it("passes the step timeout and workflow deadline when set", async () => {
+		mockRunRuntime.mockResolvedValue(done);
+		const deadline = Date.now() + 3_600_000;
+		await runRalph(ralphStep({ stepTimeoutMinutes: 240 }), createStepContext({ deadline }));
+		const options = mockRunRuntime.mock.calls[0][1];
+		expect(options.timeout).toBe(240 * 60);
+		expect(options.deadline).toBe(deadline);
+	});
+
+	it("continues after an iteration timeout and records each iteration", async () => {
+		mockRunRuntime
+			.mockResolvedValueOnce(failed("timeout", { timeoutMinutes: 30 }))
+			.mockResolvedValueOnce(done);
+		const { result } = await runRalph(ralphStep());
+		expect(result.success).toBe(true);
+		expect(mockRunRuntime).toHaveBeenCalledTimes(2);
+
+		const { readRalphIterationRecords } = await import("../src/ralph-loop.js");
+		const records = readRalphIterationRecords("loop", tempDir);
+		expect(records.map((r) => r.endKind)).toEqual(["timeout", "completed"]);
+		expect(records[0].reason).toBe("timed out after 30 min (step timeout-minutes)");
+		expect(records[1].usage?.peakContextTokens).toBe(120_000);
+	});
+
+	it("stops at a usage limit without using up iterations, keeping the loop resumable", async () => {
+		mockRunRuntime.mockResolvedValue(
+			failed("usage-limit", {
+				durationMs: 2000,
+				usageLimit: { resetsAt: Date.UTC(2026, 11, 7), limitType: "seven_day", message: "You've hit your weekly limit" },
+			}),
+		);
+		const { result, progress } = await runRalph(ralphStep());
+		expect(result.success).toBe(false);
+		expect(result.error).toContain("usage limit reached");
+		expect(mockRunRuntime).toHaveBeenCalledTimes(1);
+		expect(progress.status).toBe("failed");
+
+		const { loadRalphState } = await import("../src/ralph-loop.js");
+		const state = loadRalphState("test-workflow-id", "loop", tempDir);
+		expect(state?.active).toBe(true);
+		expect(state?.iteration).toBe(1);
+	});
+
+	it("stops after two quick failures in a row", async () => {
+		mockRunRuntime.mockResolvedValue(failed("error", { durationMs: 3000, stderr: "API Error: 500" }));
+		const { result } = await runRalph(ralphStep({ maxIterations: 10 }));
+		expect(result.success).toBe(false);
+		expect(mockRunRuntime).toHaveBeenCalledTimes(2);
+		expect(result.error).toContain("2 iterations in a row failed in under a minute");
+		expect(result.error).toContain("exited with code 1: API Error: 500");
+	});
+
+	it("does not count slow failures as quick failures", async () => {
+		mockRunRuntime
+			.mockResolvedValueOnce(failed("error", { durationMs: 3000 }))
+			.mockResolvedValueOnce(failed("error", { durationMs: 5 * 60_000 }))
+			.mockResolvedValueOnce(failed("error", { durationMs: 3000 }))
+			.mockResolvedValueOnce(done);
+		const { result } = await runRalph(ralphStep());
+		expect(result.success).toBe(true);
+		expect(mockRunRuntime).toHaveBeenCalledTimes(4);
+	});
+
+	it("stops before an iteration when the workflow deadline has passed", async () => {
+		const { result } = await runRalph(ralphStep(), createStepContext({ deadline: Date.now() - 1 }));
+		expect(result.success).toBe(false);
+		expect(result.error).toContain("workflow timeout reached");
+		expect(mockRunRuntime).not.toHaveBeenCalled();
+	});
+
+	it("prompt step does not retry after a usage limit", async () => {
+		mockRunRuntime.mockResolvedValue(
+			failed("usage-limit", {
+				usageLimit: { resetsAt: null, limitType: null, message: "You've hit your limit" },
+			}),
+		);
+		const step = makeStepDef({ name: "p", type: "prompt", prompt: "hi", stepMaxRetry: 3 });
+		const progress = createWorkflowProgress();
+		const result = await new PromptStepExecutor().execute(
+			step,
+			progress,
+			createStepContext(),
+			mockLogger,
+			new ConsoleOutput(createMockStream()),
+		);
+		expect(result.success).toBe(false);
+		expect(mockRunRuntime).toHaveBeenCalledTimes(1);
+		expect(result.error).toContain("usage limit reached (You've hit your limit; resets at unknown)");
+	});
+
+	it("prompt step reports the timeout reason", async () => {
+		mockRunRuntime.mockResolvedValue(failed("timeout", { timeoutMinutes: 15 }));
+		const step = makeStepDef({
+			name: "p",
+			type: "prompt",
+			prompt: "hi",
+			stepMaxRetry: 0,
+			stepTimeoutMinutes: 15,
+		});
+		const result = await new PromptStepExecutor().execute(
+			step,
+			createWorkflowProgress(),
+			createStepContext(),
+			mockLogger,
+			new ConsoleOutput(createMockStream()),
+		);
+		expect(result.error).toBe("timed out after 15 min (step timeout-minutes)");
+		expect(mockRunRuntime.mock.calls[0][1].timeout).toBe(15 * 60);
+	});
+});

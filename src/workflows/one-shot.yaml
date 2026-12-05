@@ -4,7 +4,6 @@ description: Complete a single task from start to finish with PR
 
 settings:
   max-retry: 3
-  timeout-minutes: 60
   track-progress: true
   required-tools:
     - Read

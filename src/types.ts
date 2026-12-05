@@ -41,7 +41,8 @@ export interface WorktreeSettings {
 
 export interface WorkflowSettings {
 	maxRetry: number;
-	timeoutMinutes: number;
+	/** Workflow timeout in minutes; null means no workflow timeout. */
+	timeoutMinutes: number | null;
 	trackProgress: boolean;
 	autofix: string;
 	terminalOutput: string;

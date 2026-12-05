@@ -41,8 +41,10 @@ import {
 import { TemplateRenderer } from "./renderer.js";
 import { getAdapter, resolveRuntime } from "./runtimes/index.js";
 import { runRuntime } from "./runtimes/process-runner.js";
+import { getUsageLimitPolicy } from "./runtimes/signals.js";
 import type { RuntimeId } from "./runtimes/types.js";
 import { SignalManager, handleGracefulShutdown } from "./signal-manager.js";
+import { describeEndReason } from "./steps/base.js";
 import type {
 	ParallelBranch,
 	StepDefinition,
@@ -661,7 +663,8 @@ export class WorkflowOrchestrator {
 
 			console.ralphIterationStart(step.name, state.iteration, maxIterations);
 
-			const timeout = (step.stepTimeoutMinutes ?? 60) * 60;
+			// Timeouts are opt-in: no step timeout unless timeout-minutes is set
+			const timeout = step.stepTimeoutMinutes ? step.stepTimeoutMinutes * 60 : null;
 			const ralphRuntimeId = resolveRuntime(
 				step,
 				workflow.settings,
@@ -680,17 +683,21 @@ export class WorkflowOrchestrator {
 				workflowId: progress.workflowId,
 				outputDir: ralphOutputDir,
 				sandbox: getSandboxMode(this.config),
+				usageLimit: getUsageLimitPolicy(this.config),
+				onNotice: (level, message) =>
+					level === "warning" ? logger.warning(step.name, message) : logger.info(step.name, message),
 			});
 
 			if (!result.success) {
-				const errorSummary = result.stderr ? extractSummary(result.stderr) : "Unknown error";
-				logger.warning(step.name, `Iteration ${state.iteration} failed: ${result.stderr}`);
-				console.ralphIteration(
-					step.name,
-					state.iteration,
-					maxIterations,
-					`Failed: ${errorSummary}`,
-				);
+				const reason = describeEndReason(result);
+				logger.warning(step.name, `Iteration ${state.iteration} failed: ${reason}`, {
+					stderr: result.stderr,
+				});
+				console.ralphIteration(step.name, state.iteration, maxIterations, `Failed: ${reason}`);
+				if (result.endKind === "usage-limit") {
+					// Stop without using up the remaining iterations
+					break;
+				}
 				const newState = updateRalphIteration(progress.workflowId, step.name, ralphOutputDir);
 				if (!newState) break;
 				state = newState;

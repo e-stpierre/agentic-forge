@@ -13,7 +13,6 @@ const DEFAULT_CONFIG: Record<string, unknown> = {
 	defaults: {
 		runtime: "claude",
 		maxRetry: 3,
-		timeoutMinutes: 60,
 		trackProgress: true,
 		terminalOutput: "base",
 	},
@@ -24,6 +23,12 @@ const DEFAULT_CONFIG: Record<string, unknown> = {
 		// No default model: Codex CLI has no version-agnostic alias, so pinning a
 		// SKU here goes stale. Omitting it lets the Codex CLI use its own default.
 		sandbox: "workspace-write",
+	},
+	usageLimit: {
+		wait: true,
+		maxWaitMinutes: 360,
+		bufferMinutes: 5,
+		fallbackWaitMinutes: 30,
 	},
 	execution: {
 		maxWorkers: 4,

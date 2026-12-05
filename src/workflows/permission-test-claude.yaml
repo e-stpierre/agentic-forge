@@ -4,7 +4,6 @@ description: Test Claude runtime file permissions in both output directory and r
 
 settings:
   max-retry: 0
-  timeout-minutes: 30
   track-progress: true
   terminal-output: all
   required-tools:

@@ -4,7 +4,6 @@ description: Full SDLC workflow using mixed runtimes - Claude for planning and i
 
 settings:
   max-retry: 3
-  timeout-minutes: 180
   terminal-output: base
   track-progress: true
   required-tools:

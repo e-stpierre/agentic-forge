@@ -7,6 +7,7 @@ import type { WorkflowLogger } from "../logging/logger.js";
 import { getOutputDir } from "../paths.js";
 import { WORKFLOW_STATUS, updateStepCompleted, updateStepFailed } from "../progress.js";
 import {
+	appendRalphIterationRecord,
 	buildRalphSystemMessage,
 	createRalphState,
 	deactivateRalphState,
@@ -15,14 +16,24 @@ import {
 	updateRalphIteration,
 } from "../ralph-loop.js";
 import { runRuntime } from "../runtimes/process-runner.js";
+import { formatUsage } from "../runtimes/signals.js";
 import type { StepDefinition, WorkflowProgress } from "../types.js";
 import {
 	type StepContext,
 	StepExecutor,
 	type StepResult,
+	buildRuntimeLimits,
 	buildTemplateContext,
+	describeEndReason,
+	isDeadlinePassed,
 	resolveModel,
 } from "./base.js";
+
+/** An iteration that fails faster than this counts as a quick failure. */
+const QUICK_FAILURE_MS = 60_000;
+
+/** Stop the loop after this many quick failures in a row. */
+const MAX_QUICK_FAILURES = 2;
 
 export class RalphLoopStepExecutor extends StepExecutor {
 	async execute(
@@ -52,7 +63,7 @@ export class RalphLoopStepExecutor extends StepExecutor {
 			maxIterations = maxIterationsRaw ? Number.parseInt(String(maxIterationsRaw), 10) : 5;
 		}
 
-		const timeout = (step.stepTimeoutMinutes ?? 30) * 60;
+		const limits = buildRuntimeLimits(step, context, logger);
 		const bypassPermissions =
 			step.bypassPermissions ?? context.workflowSettings?.bypassPermissions ?? false;
 		const allowedTools = context.workflowSettings?.requiredTools?.length
@@ -81,8 +92,27 @@ export class RalphLoopStepExecutor extends StepExecutor {
 			startIteration = 1;
 		}
 
+		// Error iterations in a row that each ended in under a minute
+		let quickFailures = 0;
+
+		const stopLoop = (errorMsg: string): StepResult => {
+			// The ralph state stays active so `af resume` continues from this iteration
+			logger.error(step.name, errorMsg);
+			console.stepFailed(step.name, errorMsg);
+			updateStepFailed(progress, step.name, errorMsg);
+			progress.status = WORKFLOW_STATUS.FAILED;
+			return { success: false, error: errorMsg, fullOutput: allOutputs.join("\n\n---\n\n") };
+		};
+
 		for (let iteration = startIteration; iteration <= maxIterations; iteration++) {
+			if (isDeadlinePassed(context)) {
+				return stopLoop(
+					`Ralph loop stopped before iteration ${iteration}: workflow timeout reached (settings.timeout-minutes)`,
+				);
+			}
+
 			logger.info(step.name, `Ralph loop iteration ${iteration}/${maxIterations}`);
+			const iterationStartedAt = new Date().toISOString();
 
 			// Render prompt with iteration context
 			const iterationContext = {
@@ -119,7 +149,7 @@ export class RalphLoopStepExecutor extends StepExecutor {
 				prompt: fullPrompt,
 				cwd: context.cwdOverride ?? context.repoRoot,
 				model: resolveModel(context, step.model) ?? undefined,
-				timeout,
+				...limits,
 				printOutput,
 				skipPermissions: bypassPermissions,
 				allowedTools,
@@ -129,22 +159,69 @@ export class RalphLoopStepExecutor extends StepExecutor {
 				sandbox: getSandboxMode(context.config),
 			});
 
+			const reason = describeEndReason(result);
+			const logContext = {
+				endKind: result.endKind ?? null,
+				durationMs: result.durationMs ?? null,
+				usage: result.usage ?? null,
+			};
+			appendRalphIterationRecord(step.name, outputDir, {
+				iteration,
+				startedAt: iterationStartedAt,
+				durationMs: result.durationMs ?? null,
+				endKind: result.endKind ?? (result.success ? "completed" : "error"),
+				reason,
+				usage: result.usage ?? null,
+			});
+
+			// A usage limit the runner could not wait out, or the workflow timeout:
+			// stop without using up the remaining iterations.
+			if (result.endKind === "usage-limit" || result.endKind === "workflow-timeout") {
+				return stopLoop(`Ralph loop stopped at iteration ${iteration}: ${reason}`);
+			}
+
 			if (!result.success) {
-				const errorSummary = result.stderr ? extractSummary(result.stderr) : "Unknown error";
-				logger.warning(step.name, `Iteration ${iteration} failed: ${result.stderr}`);
-				console.ralphIteration(step.name, iteration, maxIterations, `Failed: ${errorSummary}`);
+				if (result.endKind === "timeout") {
+					// The work so far is in the working tree: the next iteration picks it up
+					quickFailures = 0;
+					logger.warning(
+						step.name,
+						`Iteration ${iteration} ${reason}; the next iteration resumes the work (${formatUsage(result.usage)})`,
+						logContext,
+					);
+					console.ralphIteration(step.name, iteration, maxIterations, `Ended: ${reason}`);
+				} else {
+					const quick = (result.durationMs ?? 0) < QUICK_FAILURE_MS;
+					quickFailures = quick ? quickFailures + 1 : 0;
+					logger.warning(step.name, `Iteration ${iteration} failed: ${reason}`, {
+						...logContext,
+						stderr: result.stderr,
+					});
+					console.ralphIteration(step.name, iteration, maxIterations, `Failed: ${reason}`);
+					if (quickFailures >= MAX_QUICK_FAILURES) {
+						return stopLoop(
+							`Ralph loop stopped: ${quickFailures} iterations in a row failed in under a minute (last: ${reason})`,
+						);
+					}
+				}
 				if (iteration < maxIterations) {
 					updateRalphIteration(progress.workflowId, step.name, outputDir);
 					continue;
 				}
 				deactivateRalphState(progress.workflowId, step.name, outputDir);
-				const errorMsg = `Ralph loop failed after ${maxIterations} iterations`;
+				const errorMsg = `Ralph loop failed after ${maxIterations} iterations (last: ${reason})`;
 				console.stepFailed(step.name, errorMsg);
 				updateStepFailed(progress, step.name, errorMsg);
 				progress.status = WORKFLOW_STATUS.FAILED;
 				return { success: false, error: errorMsg };
 			}
 
+			quickFailures = 0;
+			logger.info(
+				step.name,
+				`Iteration ${iteration} completed (${formatUsage(result.usage)})`,
+				logContext,
+			);
 			allOutputs.push(result.stdout);
 
 			// Print iteration summary

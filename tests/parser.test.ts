@@ -206,7 +206,7 @@ describe("WorkflowParser settings", () => {
 		const workflow = parser.parseString("name: test\nsteps: []");
 
 		expect(workflow.settings.maxRetry).toBe(3);
-		expect(workflow.settings.timeoutMinutes).toBe(60);
+		expect(workflow.settings.timeoutMinutes).toBeNull();
 		expect(workflow.settings.trackProgress).toBe(true);
 	});
 

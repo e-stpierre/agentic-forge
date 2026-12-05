@@ -4,7 +4,6 @@ description: Run comprehensive codebase analysis with optional autofix in parall
 
 settings:
   max-retry: 2
-  timeout-minutes: 120
   track-progress: true
   terminal-output: base
   required-tools:
@@ -59,7 +58,6 @@ steps:
                 max-iterations: "{{ variables.max_fix_iterations }}"
                 completion-promise: "BUG_FIXES_COMPLETE"
                 model: sonnet
-                timeout-minutes: 30
                 prompt: |
                   Use /af-fix-analyze bug {{ variables.autofix }}
 
@@ -89,7 +87,6 @@ steps:
                 max-iterations: "{{ variables.max_fix_iterations }}"
                 completion-promise: "DEBT_FIXES_COMPLETE"
                 model: sonnet
-                timeout-minutes: 30
                 prompt: |
                   Use /af-fix-analyze debt {{ variables.autofix }}
 
@@ -119,7 +116,6 @@ steps:
                 max-iterations: "{{ variables.max_fix_iterations }}"
                 completion-promise: "DOC_FIXES_COMPLETE"
                 model: sonnet
-                timeout-minutes: 30
                 prompt: |
                   Use /af-fix-analyze doc {{ variables.autofix }}
 
@@ -149,7 +145,6 @@ steps:
                 max-iterations: "{{ variables.max_fix_iterations }}"
                 completion-promise: "SECURITY_FIXES_COMPLETE"
                 model: sonnet
-                timeout-minutes: 30
                 prompt: |
                   Use /af-fix-analyze security {{ variables.autofix }}
 
@@ -179,7 +174,6 @@ steps:
                 max-iterations: "{{ variables.max_fix_iterations }}"
                 completion-promise: "STYLE_FIXES_COMPLETE"
                 model: sonnet
-                timeout-minutes: 30
                 prompt: |
                   Use /af-fix-analyze style {{ variables.autofix }}
 
