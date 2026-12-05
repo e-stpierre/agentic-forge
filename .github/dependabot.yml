@@ -1,0 +1,52 @@
+# Dependency automation for the package dependencies and the CI actions.
+#
+# The repository is a single package with one pnpm lockfile, so the root is the
+# only directory Dependabot resolves npm from. Every update pull request goes
+# through the CI workflow and the bot reviews like any other.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: America/Toronto
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "[deps]"
+    ignore:
+      # The types track the minimum supported Node.js version (engines.node),
+      # not the latest release: a major bump waits for the minimum to move.
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
+    groups:
+      # vitest and its coverage provider are released together and must match.
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+      inquirer:
+        patterns:
+          - "@inquirer/*"
+      # Everything non-breaking in one pull request keeps the weekly review to
+      # a glance; majors still arrive one per pull request because they need
+      # real reading.
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  # The `uses:` pins in `.github/workflows/`. Cheap to review, and the only
+  # guard against a pinned action going unmaintained unnoticed.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: America/Toronto
+    commit-message:
+      prefix: "[deps]"
