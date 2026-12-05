@@ -885,3 +885,41 @@ describe("Step timeouts and end reasons", () => {
 		expect(mockRunRuntime.mock.calls[0][1].timeout).toBe(15 * 60);
 	});
 });
+
+describe("ParallelStepExecutor warn policy and the workflow timeout", () => {
+	async function runWarnParallel(deadline: number | null) {
+		const branchExecutor = vi.fn<BranchStepExecutor>(async (_step, progress) => {
+			progress.status = "failed";
+			return { success: false, error: "stopped by the workflow timeout" };
+		});
+		const executor = new ParallelStepExecutor(branchExecutor);
+		const step = makeStepDef({
+			name: "parallel-step",
+			type: "parallel",
+			onFailure: "warn",
+			steps: [makeStepDef({ name: "branch-a", type: "prompt", prompt: "A" })],
+		});
+		const progress = createProgress("test-wf", "test-workflow", ["parallel-step"], {});
+		progress.status = "running";
+		const result = await executor.execute(
+			step,
+			progress,
+			createStepContext({ deadline }),
+			mockLogger,
+			new ConsoleOutput(createMockStream()),
+		);
+		return { result, progress };
+	}
+
+	it("treats branch failures as warnings before the deadline", async () => {
+		const { result, progress } = await runWarnParallel(Date.now() + 3_600_000);
+		expect(result.success).toBe(true);
+		expect(progress.status).toBe("running");
+	});
+
+	it("fails the workflow once the deadline has passed", async () => {
+		const { result, progress } = await runWarnParallel(Date.now() - 1);
+		expect(result.success).toBe(false);
+		expect(progress.status).toBe("failed");
+	});
+});

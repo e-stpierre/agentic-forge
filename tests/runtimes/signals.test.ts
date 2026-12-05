@@ -26,7 +26,7 @@ describe("detectUsageLimit", () => {
 					content: [
 						{
 							type: "text",
-							text: "You've hit your 5-hour limit · resets 2:30am (America/Toronto) · out of usage credits",
+							text: "You've hit your 5-hour limit \u00b7 resets 2:30am (America/Toronto) \u00b7 out of usage credits",
 						},
 					],
 				},
@@ -58,7 +58,7 @@ describe("detectUsageLimit", () => {
 					content: [
 						{
 							type: "text",
-							text: "You've hit your 5-hour limit · resets 2:30am (America/Toronto)",
+							text: "You've hit your 5-hour limit \u00b7 resets 2:30am (America/Toronto)",
 						},
 					],
 				},
@@ -164,11 +164,11 @@ describe("UsageLimitTracker", () => {
 describe("detectUsageLimitInText", () => {
 	it("finds the limit line in stderr", () => {
 		const limit = detectUsageLimitInText(
-			"some log\nYou've hit your weekly limit · resets Dec 7, 2:30am (America/Toronto)\n",
+			"some log\nYou've hit your weekly limit \u00b7 resets Dec 7, 2:30am (America/Toronto)\n",
 			NOW,
 		);
 		expect(limit?.message).toBe(
-			"You've hit your weekly limit · resets Dec 7, 2:30am (America/Toronto)",
+			"You've hit your weekly limit \u00b7 resets Dec 7, 2:30am (America/Toronto)",
 		);
 		expect(limit?.resetsAt).toBe(Date.UTC(2026, 11, 7, 7, 30));
 	});
