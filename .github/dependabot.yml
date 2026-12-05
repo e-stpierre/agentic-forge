@@ -14,6 +14,12 @@ updates:
       time: "09:00"
       timezone: America/Toronto
     open-pull-requests-limit: 5
+    # Wait a week before proposing a release, so a compromised or broken
+    # release is usually caught and pulled first. Security updates skip it.
+    # Keep it at or above minimumReleaseAge in pnpm-workspace.yaml, or pnpm
+    # refuses to install the versions Dependabot proposes.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "[deps]"
     ignore:
@@ -43,6 +49,8 @@ updates:
   # guard against a pinned action going unmaintained unnoticed.
   - package-ecosystem: github-actions
     directory: /
+    cooldown:
+      default-days: 7
     schedule:
       interval: weekly
       day: monday
