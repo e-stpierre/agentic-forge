@@ -13,7 +13,7 @@ updates:
       day: monday
       time: "09:00"
       timezone: America/Toronto
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 20
     # Wait a week before proposing a release, so a compromised or broken
     # release is usually caught and pulled first. Security updates skip it.
     # Keep it at or above minimumReleaseAge in pnpm-workspace.yaml, or pnpm
