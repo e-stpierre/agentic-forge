@@ -4,7 +4,6 @@ description: Full SDLC workflow with planning, implementation, and review
 
 settings:
   max-retry: 3
-  timeout-minutes: 180
   terminal-output: base
   track-progress: true
   required-tools:

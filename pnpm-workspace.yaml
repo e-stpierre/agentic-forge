@@ -1,3 +1,7 @@
 allowBuilds:
   "@biomejs/biome": true
   esbuild: true
+
+# Install only releases at least 7 days old (in minutes; pnpm 11 defaults to 1 day).
+# Keep it at or below the Dependabot cooldown in .github/dependabot.yml.
+minimumReleaseAge: 10080

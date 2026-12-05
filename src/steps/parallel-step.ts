@@ -17,6 +17,7 @@ import {
 	type StepContext,
 	StepExecutor,
 	type StepResult,
+	isDeadlinePassed,
 } from "./base.js";
 
 export class ParallelStepExecutor extends StepExecutor {
@@ -174,7 +175,9 @@ export class ParallelStepExecutor extends StepExecutor {
 			const failureMode = step.onFailure ?? "fail";
 			const failMsg = `Parallel branches failed: ${failedBranches.join(", ")}`;
 
-			if (failureMode === "warn") {
+			// The warn policy covers branch failures, never the workflow timeout:
+			// once the deadline has passed, the failure stops the workflow.
+			if (failureMode === "warn" && !isDeadlinePassed(context)) {
 				const succeeded = step.steps.length - failedBranches.length;
 				const outputSummary = `Completed ${succeeded}/${step.steps.length} branches (failed: ${failedBranches.join(", ")})`;
 				logger.warning(step.name, failMsg);

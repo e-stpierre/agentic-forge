@@ -4,7 +4,6 @@ description: Generate a checkbox-tracked plan from arbitrary input, then run a R
 
 settings:
   max-retry: 3
-  timeout-minutes: 180
   track-progress: true
   bypass-permissions: false
   terminal-output: base
@@ -166,7 +165,6 @@ steps:
       - The loop starts a new iteration automatically — you do not need any special output to end an iteration.
     max-iterations: "{{ variables.max_iterations }}"
     completion-promise: "{{ variables.completion_promise }}"
-    timeout-minutes: 30
     checkpoint: true
 
 outputs:

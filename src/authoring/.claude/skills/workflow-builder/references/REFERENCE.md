@@ -24,7 +24,7 @@ All settings are optional with sensible defaults.
 | Key                  | Type   | Default    | Valid Values                 | Description                                      |
 | -------------------- | ------ | ---------- | ---------------------------- | ------------------------------------------------ |
 | `max-retry`          | int    | `3`        | 0+                           | Max retry attempts for failed steps              |
-| `timeout-minutes`    | int    | `60`       | 1+                           | Max time for entire workflow (minutes)           |
+| `timeout-minutes`    | int    | none       | 1+                           | Max time for one run of the workflow (minutes)   |
 | `track-progress`     | bool   | `true`     | true/false                   | Track progress in progress.json                  |
 | `autofix`            | string | `"none"`   | none, minor, major, critical | Auto-fix severity level                          |
 | `terminal-output`    | string | `"base"`   | base, all                    | Output mode: base (last message) or all (stream) |
@@ -35,6 +35,21 @@ All settings are optional with sensible defaults.
 | `required-tools`     | list   | `[]`       | Tool names                   | Tools Claude can use without prompting           |
 
 **Runtime resolution order:** `step.runtime` > `--runtime` CLI flag > `settings.runtime` > `config.defaults.runtime` > `"claude"`
+
+### Timeouts
+
+Timeouts are opt-in: with no `timeout-minutes`, nothing is killed for running long. Coding agents now run multi-hour tasks well, so leave timeouts off unless a hard cap is needed. When you set one, 240 minutes (4 hours) is the recommended starting value.
+
+- **Workflow timeout** (`settings.timeout-minutes`): caps one run of the workflow, from `af run` or `af resume` (a resume gets a fresh budget). The running call is killed when it expires, and the workflow fails before its next step or ralph iteration.
+- **Step timeout** (`timeout-minutes` on a step): caps each runtime call of the step. A prompt step retries per `max-retry`. A ralph-loop step ends the iteration and starts the next one, which resumes from the working tree.
+- When both are set, the call is killed at whichever comes first.
+- On expiry, the whole process tree of the coding agent is killed, and the log records the reason (for example `timed out after 240 min (step timeout-minutes)`).
+
+The legacy config key `defaults.timeoutMinutes` is ignored; set timeouts in the workflow.
+
+### Usage Limits
+
+When the coding agent reports a usage limit (Claude 5-hour or weekly limit, Codex usage limit), af waits until the limit resets plus a buffer, then runs the same call again. The wait does not count as a retry or a ralph iteration. When the reset is further away than `usageLimit.maxWaitMinutes` (default 360), or past the workflow timeout, the workflow stops with a clear message instead, and `af resume <workflow-id>` continues it later. See `usageLimit` in the configuration docs.
 
 **Model names are runtime-specific:**
 
@@ -134,7 +149,7 @@ These properties apply to all step types:
 | `type`               | string | **required** | prompt, serial, parallel, conditional, ralph-loop, wait-for-human | Step type                                                     |
 | `model`              | string | null         | Runtime-dependent (see Model Names)                               | Override model for this step                                  |
 | `runtime`            | string | null         | claude, codex                                                     | Override runtime for this step (never overridden by CLI flag) |
-| `timeout-minutes`    | int    | null         | 1+                                                                | Override workflow timeout                                     |
+| `timeout-minutes`    | int    | null         | 1+                                                                | Timeout of each runtime call of the step (off by default)     |
 | `max-retry`          | int    | null         | 0+                                                                | Override workflow max-retry                                   |
 | `on-error`           | string | `"retry"`    | retry, skip, fail                                                 | Error handling strategy                                       |
 | `checkpoint`         | bool   | `false`      | true/false                                                        | Create checkpoint after step                                  |
@@ -159,7 +174,6 @@ Execute a prompt in a coding agent session. The most common step type.
   prompt: |
     Implement the following feature: {{ variables.task }}
   model: sonnet
-  timeout-minutes: 30
   on-error: retry
   checkpoint: true
 
@@ -277,6 +291,18 @@ Iterative prompt execution with completion detection. Each iteration runs in a f
 2. State persists in `{output_dir}/ralph-{step-name}.md`
 3. Loop exits when the agent outputs completion JSON or max iterations reached
 4. Additional template variables: `{{ iteration }}` (current), `{{ max_iterations }}` (max)
+5. Each finished iteration appends a record to `{output_dir}/ralph-{step-name}-iterations.ndjson`: end reason, duration, and token usage (peak context, output, cache reads)
+
+**How iterations end:**
+
+| End                                   | What the loop does                                                       |
+| ------------------------------------- | ------------------------------------------------------------------------ |
+| Completed                             | Checks for the completion JSON, then starts the next iteration           |
+| Step `timeout-minutes` expired        | Logs the timeout and starts the next iteration, which resumes the work   |
+| Error                                 | Logs the exit code and stderr, then starts the next iteration            |
+| Two errors in a row, each under 1 min | Stops the workflow (something is broken, not just slow)                  |
+| Usage limit beyond the maximum wait   | Stops the workflow without using up iterations; `af resume` continues it |
+| Workflow `timeout-minutes` reached    | Stops the workflow                                                       |
 
 **Completion JSON format** (agent must output this when done):
 
@@ -307,7 +333,8 @@ The `completion-promise` setting must match the `promise` value in the agent's J
   completion-promise: "ALL_DONE"
   model: sonnet
   checkpoint: true
-  timeout-minutes: 120
+  # Optional: end an iteration that runs longer than 4 hours
+  timeout-minutes: 240
 ````
 
 ### wait-for-human
@@ -518,7 +545,7 @@ When validating a workflow, check for these issues:
 
 - Variable referenced in templates but not defined in `variables` section
 - `completion-promise` missing on ralph-loop (loop will only stop at max-iterations)
-- No `timeout-minutes` on long-running steps
+- A short `timeout-minutes` (under 60) on a long-running step: the call is killed when it expires, even mid-task
 - `on-error: fail` without `max-retry` (any failure stops the workflow)
 - Non-qualified skill names in prompt steps (e.g., `/sdlc-plan` instead of `/sdlc-plan`)
 - Step name not in kebab-case

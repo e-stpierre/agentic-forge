@@ -137,7 +137,7 @@ export class WorkflowParser {
 	private parseSettings(data: Record<string, unknown>): WorkflowSettings {
 		return {
 			maxRetry: (data["max-retry"] as number) ?? 3,
-			timeoutMinutes: (data["timeout-minutes"] as number) ?? 60,
+			timeoutMinutes: (data["timeout-minutes"] as number) ?? null,
 			trackProgress: (data["track-progress"] as boolean) ?? true,
 			autofix: (data.autofix as string) ?? "none",
 			terminalOutput: (data["terminal-output"] as string) ?? "base",

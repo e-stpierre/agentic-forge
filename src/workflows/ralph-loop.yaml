@@ -4,7 +4,6 @@ description: Workflow using the Ralph Wiggum iterative loop pattern
 
 settings:
   max-retry: 3
-  timeout-minutes: 120
   track-progress: true
   bypass-permissions: false
   terminal-output: base
@@ -67,7 +66,6 @@ steps:
       - Simply STOP after completing your iteration - no special output needed
     max-iterations: "{{ variables.max_iterations }}"
     completion-promise: "{{ variables.completion_promise }}"
-    timeout-minutes: 30
 
 outputs:
   - name: ralph-report

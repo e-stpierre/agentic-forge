@@ -23,8 +23,10 @@ settings:
   # Maximum retry attempts for failed steps (default: 3)
   max-retry: 3
 
-  # Maximum time for entire workflow in minutes (default: 60)
-  timeout-minutes: 180
+  # Optional: Maximum time for one run of the workflow, in minutes.
+  # Off by default (no timeout). When a cap is needed, 240 is the recommended value.
+  # af run and af resume each get the full budget.
+  # timeout-minutes: 240
 
   # Track progress in progress.json file (default: true)
   track-progress: true
@@ -131,8 +133,9 @@ steps:
       2. Potential challenges
       3. Recommended approach
 
-    # Optional: Timeout for this step (overrides workflow timeout)
-    timeout-minutes: 15
+    # Optional: Timeout for each runtime call of this step, in minutes (off by default).
+    # The call is killed at this timeout or at the workflow timeout, whichever comes first.
+    # timeout-minutes: 60
 
     # Optional: Max retry attempts (overrides workflow setting)
     max-retry: 2
@@ -164,7 +167,6 @@ steps:
     type: prompt
     prompt: /sdlc-plan --type {{ variables.plan_type }} --output_dir "{{ output_dir }}" {{ variables.task }}
     checkpoint: true
-    timeout-minutes: 20
 
   # ==================== SERIAL STEP ====================
   # Execute nested steps sequentially
@@ -256,8 +258,9 @@ steps:
     # Create checkpoint after loop completes
     checkpoint: true
 
-    # Timeout for entire loop
-    timeout-minutes: 120
+    # Optional: End an iteration that runs longer than this, in minutes (off by default).
+    # The loop then starts the next iteration, which resumes the work from the working tree.
+    # timeout-minutes: 240
 
   # ==================== REVIEW STEP ====================
   - name: review-implementation
@@ -286,7 +289,6 @@ steps:
 
           Please fix these issues and commit your changes.
         model: sonnet
-        timeout-minutes: 30
 
       - name: re-review
         type: prompt
@@ -322,7 +324,7 @@ steps:
     # Action on timeout: abort (stop workflow), continue (proceed anyway)
     on-timeout: abort
 
-    # Timeout in minutes (default: 1440 = 24 hours)
+    # Minutes to wait for the human before the on-timeout action (default: 5)
     timeout-minutes: 120
 
   # ==================== CONDITIONAL STEP (CREATE PR) ====================

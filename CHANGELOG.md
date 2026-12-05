@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.12.0
+
+- **Breaking:** Timeouts are now opt-in: a step without `timeout-minutes` has no timeout, replacing the hidden defaults of 30 minutes for ralph-loop and 60 minutes for prompt steps
+- **Breaking:** `settings.timeout-minutes` is now enforced as a cap on one run of the workflow (`af run` or `af resume`); it was parsed but never applied before
+- **Breaking:** Removed timeouts from all bundled workflows, including the 30-minute iteration timeout of `ralph-loop`
+- **Breaking:** The `defaults.timeoutMinutes` config key is ignored; older releases wrote it into every global config without enforcing it
+- Added usage limit handling: when Claude or Codex reports a usage limit, af waits until it resets plus a buffer and runs the same call again, without counting a retry or an iteration
+- Added the `usageLimit` config section (`wait`, `maxWaitMinutes`, `bufferMinutes`, `fallbackWaitMinutes`); a reset beyond the maximum wait stops the workflow so `af resume` can continue it
+- Added end reasons to the logs (timeout, workflow timeout, usage limit, exit code and stderr) in place of the empty `Iteration N failed:` message
+- Added a ralph-loop guard that stops the loop after two iterations in a row that each fail in under a minute
+- Added per-iteration records to `ralph-<step>-iterations.ndjson` with the end reason, duration and token usage (peak context, output, cache reads, cost)
+- Added token usage to the completion log entry of prompt steps
+- Fixed timeouts leaving child processes running: the whole process tree of the coding agent is now killed (`taskkill /T` on Windows)
+- Added Dependabot for weekly npm and GitHub Actions updates, with minor and patch bumps grouped into one pull request and a 7-day cooldown on new releases
+- Raised pnpm's `minimumReleaseAge` from the 1-day default to 7 days, matching the Dependabot cooldown
+- Updated docs and workflow-builder references for opt-in timeouts, the recommended 240-minute value, and usage limit handling
+- **Upgrading:** workflow copies made by `af init` keep their old `timeout-minutes` values, and those values are now enforced (for example, a 120-minute cap on a whole `ralph-loop` run). Refresh them with `af init --workflows-only --force` (overwrites local edits), or delete the `timeout-minutes` lines by hand
+
 ## 0.11.0
 
 - **Breaking:** Raised the minimum Node.js version from 20 to 22; Node 20 reached end of life and pnpm 11 no longer runs on it

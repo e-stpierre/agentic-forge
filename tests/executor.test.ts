@@ -632,3 +632,72 @@ steps:
 		expect(String(err.error ?? err)).toContain("parallel worktree is not supported");
 	});
 });
+
+describe("WorkflowExecutor workflow timeout", () => {
+	const twoStepYaml = (settings: string) => `
+name: timeout-workflow
+version: "1.0"
+description: Timeout test
+${settings}
+steps:
+  - name: step1
+    type: prompt
+    prompt: "One"
+  - name: step2
+    type: prompt
+    prompt: "Two"
+`;
+
+	it("passes no deadline when no workflow timeout is set", async () => {
+		const workflow = new WorkflowParser().parseString(twoStepYaml(""));
+		const executor = new WorkflowExecutor(tempDir);
+		const progress = await executor.run(workflow, {}, null, "base", "", null);
+
+		expect(progress.status).toBe(WORKFLOW_STATUS.COMPLETED);
+		expect(mockPromptExecute.mock.calls[0][2].deadline).toBeNull();
+	});
+
+	it("passes the deadline from settings.timeout-minutes to steps", async () => {
+		const workflow = new WorkflowParser().parseString(
+			twoStepYaml("settings:\n  timeout-minutes: 240"),
+		);
+		const before = Date.now();
+		const executor = new WorkflowExecutor(tempDir);
+		await executor.run(workflow, {}, null, "base", "", null);
+
+		const deadline = mockPromptExecute.mock.calls[0][2].deadline as number;
+		expect(deadline).toBeGreaterThanOrEqual(before + 240 * 60_000);
+		expect(deadline).toBeLessThanOrEqual(Date.now() + 240 * 60_000);
+	});
+
+	it("ignores the legacy defaults.timeoutMinutes config key", async () => {
+		writeFileSync(
+			path.join(tempDir, "agentic", "config.json"),
+			JSON.stringify({ outputDirectory: "local", defaults: { timeoutMinutes: 60 } }),
+			"utf-8",
+		);
+		const workflow = new WorkflowParser().parseString(twoStepYaml(""));
+		const executor = new WorkflowExecutor(tempDir);
+		await executor.run(workflow, {}, null, "base", "", null);
+
+		expect(executor.timeoutMinutes).toBeNull();
+		expect(mockPromptExecute.mock.calls[0][2].deadline).toBeNull();
+	});
+
+	it("stops before the next step once the workflow timeout has passed", async () => {
+		const workflow = new WorkflowParser().parseString(
+			twoStepYaml("settings:\n  timeout-minutes: 60"),
+		);
+		const executor = new WorkflowExecutor(tempDir);
+		mockPromptExecute.mockImplementationOnce(async () => {
+			// Simulate step1 running past the workflow deadline
+			executor.deadline = Date.now() - 1;
+			return { success: true, outputSummary: "done" };
+		});
+		const progress = await executor.run(workflow, {}, null, "base", "", null);
+
+		expect(mockPromptExecute).toHaveBeenCalledTimes(1);
+		expect(progress.status).toBe(WORKFLOW_STATUS.FAILED);
+		expect(String(progress.errors[0]?.error)).toContain("Workflow timed out after 60 min");
+	});
+});

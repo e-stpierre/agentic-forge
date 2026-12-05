@@ -1,8 +1,17 @@
 /** Ralph Wiggum loop state management and completion detection. */
 
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import yaml from "js-yaml";
+
+import type { TokenUsage } from "./runtimes/signals.js";
 
 // --- Types ---
 
@@ -96,6 +105,56 @@ export function deleteRalphState(workflowId: string, stepName: string, outputDir
 	if (existsSync(statePath)) {
 		unlinkSync(statePath);
 	}
+}
+
+// --- Iteration records ---
+
+/** One finished ralph iteration, appended to the iterations log. */
+export interface RalphIterationRecord {
+	iteration: number;
+	startedAt: string;
+	durationMs: number | null;
+	endKind: string;
+	reason: string;
+	usage: TokenUsage | null;
+}
+
+export function getRalphIterationsPath(stepName: string, outputDir: string): string {
+	const safeName = stepName.replace(/[^\w-]/g, "_");
+	return path.join(outputDir, `ralph-${safeName}-iterations.ndjson`);
+}
+
+/** Append an iteration record (NDJSON) next to the ralph state file. */
+export function appendRalphIterationRecord(
+	stepName: string,
+	outputDir: string,
+	record: RalphIterationRecord,
+): void {
+	try {
+		mkdirSync(outputDir, { recursive: true });
+		appendFileSync(getRalphIterationsPath(stepName, outputDir), `${JSON.stringify(record)}\n`);
+	} catch {
+		// Telemetry must never break the loop
+	}
+}
+
+/** Read the iteration records of a ralph step. */
+export function readRalphIterationRecords(
+	stepName: string,
+	outputDir: string,
+): RalphIterationRecord[] {
+	const file = getRalphIterationsPath(stepName, outputDir);
+	if (!existsSync(file)) return [];
+	return readFileSync(file, "utf-8")
+		.split("\n")
+		.filter((l) => l.trim())
+		.flatMap((l) => {
+			try {
+				return [JSON.parse(l) as RalphIterationRecord];
+			} catch {
+				return [];
+			}
+		});
 }
 
 // --- Internal helpers ---

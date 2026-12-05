@@ -1,12 +1,31 @@
 /** Shared process runner for all runtime adapters. */
 
-import { spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 import type { ConsoleOutput } from "../console.js";
-import type { RuntimeAdapter, RuntimeResult, RuntimeRunOptions, StreamEvent } from "./types.js";
+import {
+	DEFAULT_USAGE_LIMIT_POLICY,
+	UsageLimitTracker,
+	UsageTracker,
+	detectUsageLimitInText,
+	planUsageLimitWait,
+} from "./signals.js";
+import type {
+	RuntimeAdapter,
+	RuntimeEndKind,
+	RuntimeResult,
+	RuntimeRunOptions,
+	StreamEvent,
+} from "./types.js";
 import { resolveCmdScript } from "./utils.js";
+
+/** Stop retrying after this many usage limit waits in a row within one call. */
+const MAX_CONSECUTIVE_LIMIT_WAITS = 3;
+
+/** Grace period before a POSIX process that ignored SIGTERM gets SIGKILL. */
+const KILL_GRACE_MS = 5000;
 
 /** Write a debug entry to spawn-debug.log in the output directory when AF_DEBUG_SPAWN is set. */
 function spawnDebug(outputDir: string | null | undefined, label: string, data: unknown): void {
@@ -22,21 +41,126 @@ function spawnDebug(outputDir: string | null | undefined, label: string, data: u
 	}
 }
 
+/** Sleep that resolves after `ms` milliseconds. Exported for tests. */
+export const runnerTimers = {
+	sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+	now: (): number => Date.now(),
+};
+
 /**
  * Run a workflow step using the specified runtime adapter.
+ *
+ * When the runtime reports a usage limit, waits until the limit resets (plus a
+ * buffer) and runs the call again, as allowed by `options.usageLimit`. A wait
+ * longer than the policy's maximum, or past the workflow deadline, returns the
+ * result with `endKind: "usage-limit"` so the caller can stop the workflow.
+ */
+export async function runRuntime(
+	adapter: RuntimeAdapter,
+	options: RuntimeRunOptions,
+): Promise<RuntimeResult> {
+	const policy = options.usageLimit === undefined ? DEFAULT_USAGE_LIMIT_POLICY : options.usageLimit;
+	let waits = 0;
+
+	for (;;) {
+		const result = await runRuntimeOnce(adapter, options);
+		if (result.endKind !== "usage-limit" || !result.usageLimit) {
+			return result;
+		}
+
+		const limit = result.usageLimit;
+		const resetText = limit.resetsAt ? new Date(limit.resetsAt).toISOString() : "unknown";
+		if (!policy) {
+			options.onNotice?.(
+				"warning",
+				`Usage limit reached (resets at ${resetText}); waiting is disabled`,
+			);
+			return result;
+		}
+		const plan = planUsageLimitWait(limit, policy, runnerTimers.now(), options.deadline ?? null);
+		if (!plan.wait || waits >= MAX_CONSECUTIVE_LIMIT_WAITS) {
+			const reason = plan.reason ?? `${waits} usage limit waits in a row did not clear the limit`;
+			options.onNotice?.(
+				"warning",
+				`Usage limit reached (resets at ${resetText}); not waiting: ${reason}`,
+			);
+			return result;
+		}
+
+		waits++;
+		const resumeAt = new Date(plan.resumeAt);
+		const minutes = Math.ceil(plan.waitMs / 60_000);
+		const message = `Usage limit reached: ${limit.message.split("\n")[0]}. Waiting ${minutes} min, resuming at ${resumeAt.toLocaleString()} (${resumeAt.toISOString()})`;
+		options.onNotice?.("warning", message);
+		options.console?.info(message);
+		await runnerTimers.sleep(plan.waitMs);
+		options.onNotice?.("info", "Usage limit wait over, running the call again");
+		options.console?.info("Usage limit wait over, running the call again");
+	}
+}
+
+/** Kill a process and its children: taskkill /T on Windows, SIGTERM then SIGKILL elsewhere. */
+export function killProcessTree(proc: ChildProcess): void {
+	if (proc.pid === undefined || proc.exitCode !== null) return;
+	if (process.platform === "win32") {
+		execFile("taskkill", ["/pid", String(proc.pid), "/T", "/F"], (err) => {
+			if (err) proc.kill();
+		});
+		return;
+	}
+	proc.kill("SIGTERM");
+	const timer = setTimeout(() => {
+		if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+	}, KILL_GRACE_MS);
+	timer.unref();
+}
+
+/**
+ * Run one runtime call.
  *
  * Handles:
  * - Command building via adapter
  * - Process spawning with stdin/stdout/stderr
  * - Stream parsing via adapter
  * - Console output (streaming or silent)
- * - Timeout handling
- * - Result assembly via adapter
+ * - Step and workflow timeouts, with the process tree killed on expiry
+ * - Usage limit and token usage tracking from the stream
+ * - Result assembly via adapter, with the end reason attached
  */
-export async function runRuntime(
+async function runRuntimeOnce(
 	adapter: RuntimeAdapter,
 	options: RuntimeRunOptions,
 ): Promise<RuntimeResult> {
+	const startedAt = runnerTimers.now();
+
+	// Effective timeout: the shorter of the step timeout and the time left
+	// before the workflow deadline.
+	const stepTimeoutMs = options.timeout ? options.timeout * 1000 : null;
+	const deadlineMs = options.deadline ? options.deadline - startedAt : null;
+	let timeoutMs: number | null = stepTimeoutMs;
+	let timeoutKind: RuntimeEndKind = "timeout";
+	if (deadlineMs !== null && (timeoutMs === null || deadlineMs < timeoutMs)) {
+		timeoutMs = deadlineMs;
+		timeoutKind = "workflow-timeout";
+	}
+
+	if (timeoutMs !== null && timeoutMs <= 0) {
+		// Deadline already passed: do not start the process
+		const result = adapter.buildFinalResult(
+			1,
+			"",
+			"Workflow timeout reached before the call started",
+			options,
+		);
+		return {
+			...result,
+			success: false,
+			endKind: "workflow-timeout",
+			durationMs: 0,
+			timeoutMinutes: null,
+		};
+	}
+
 	return new Promise((resolve) => {
 		const command = adapter.buildCommand(options);
 		const { executable, args, env: extraEnv, stdinInput } = command;
@@ -80,7 +204,12 @@ export async function runRuntime(
 		proc.on("error", (err) => {
 			spawnDebug(options.outputDir, "SPAWN_ERROR", err.message);
 			const result = adapter.buildFinalResult(-1, "", err.message, options);
-			resolve(result);
+			resolve({
+				...result,
+				success: false,
+				endKind: "spawn-error",
+				durationMs: runnerTimers.now() - startedAt,
+			});
 		});
 
 		// Write prompt to stdin
@@ -102,6 +231,8 @@ export async function runRuntime(
 		let hasStreamedContent = false;
 		let currentModel: string | null = null;
 		let stderrData = "";
+		const usageTracker = new UsageTracker();
+		const limitTracker = new UsageLimitTracker();
 
 		// Collect stderr
 		if (proc.stderr) {
@@ -124,6 +255,7 @@ export async function runRuntime(
 				lineBuffer = lines.pop() ?? "";
 
 				for (const line of lines) {
+					observeSignals(line, usageTracker, limitTracker);
 					const event = adapter.parseStreamLine(line);
 					if (!event) {
 						// Accumulate raw stdout for non-streaming output paths
@@ -203,12 +335,14 @@ export async function runRuntime(
 
 		// Handle timeout
 		let timeoutId: ReturnType<typeof setTimeout> | null = null;
-		if (options.timeout) {
+		let timedOut = false;
+		if (timeoutMs !== null) {
 			timeoutId = setTimeout(() => {
+				timedOut = true;
+				killProcessTree(proc);
 				proc.stdout?.destroy();
 				proc.stderr?.destroy();
-				proc.kill();
-			}, options.timeout * 1000);
+			}, timeoutMs);
 		}
 
 		proc.on("close", (code) => {
@@ -225,6 +359,7 @@ export async function runRuntime(
 
 			// Process any remaining data in the line buffer
 			if (lineBuffer.trim()) {
+				observeSignals(lineBuffer, usageTracker, limitTracker);
 				const event = adapter.parseStreamLine(lineBuffer);
 				if (event && event.type === "result") {
 					resultText = event.text ?? null;
@@ -241,8 +376,52 @@ export async function runRuntime(
 			const finalOutput = resultText ?? (streamOutput || rawStdout.join("\n"));
 
 			const result = adapter.buildFinalResult(code ?? 1, finalOutput, stderrData, options);
+			const durationMs = runnerTimers.now() - startedAt;
+			const usage = usageTracker.snapshot();
 
-			resolve(result);
+			// A usage limit ends the session: the CLI may still exit 0 with the
+			// limit message as its result, so the limit wins over exit code.
+			let usageLimit = limitTracker.limit;
+			if (!usageLimit && !result.success && !timedOut) {
+				const shortStdout = finalOutput.length < 2000 ? finalOutput : "";
+				usageLimit =
+					detectUsageLimitInText(`${stderrData}\n${shortStdout}`) ?? limitTracker.unconfirmedHint;
+			}
+
+			let endKind: RuntimeEndKind;
+			if (timedOut) {
+				endKind = timeoutKind;
+			} else if (usageLimit) {
+				endKind = "usage-limit";
+			} else {
+				endKind = result.success ? "completed" : "error";
+			}
+
+			resolve({
+				...result,
+				success: endKind === "completed" && result.success,
+				endKind,
+				durationMs,
+				usage,
+				usageLimit,
+				timeoutMinutes: timedOut && timeoutMs !== null ? Math.round(timeoutMs / 60_000) : null,
+			});
 		});
 	});
+}
+
+/** Feed one stdout line to the usage and limit trackers when it is a JSON event. */
+function observeSignals(line: string, usage: UsageTracker, limits: UsageLimitTracker): void {
+	const trimmed = line.trim();
+	if (!trimmed.startsWith("{")) return;
+	let data: unknown;
+	try {
+		data = JSON.parse(trimmed);
+	} catch {
+		return;
+	}
+	if (typeof data !== "object" || data === null || Array.isArray(data)) return;
+	const record = data as Record<string, unknown>;
+	usage.observe(record);
+	limits.observe(record);
 }
