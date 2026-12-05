@@ -426,6 +426,7 @@ steps:
 - `settings.timeout-minutes` caps one run (`af run` or `af resume`). When it expires, the running call is killed and the workflow fails before its next step or iteration
 - A step's `timeout-minutes` caps each runtime call of that step. A prompt step retries per `max-retry`; a ralph-loop iteration ends and the next one starts
 - 240 minutes is the recommended value when you set one
+- Copies of bundled workflows made by `af init` before 0.12.0 still carry the old `timeout-minutes` values, which were ignored then and are enforced now. Refresh them with `af init --workflows-only --force` (overwrites local edits), or delete those lines
 - The log records why each call ended, such as `timed out after 240 min (step timeout-minutes)` or `exited with code 1: <stderr>`
 
 ## Usage Limits

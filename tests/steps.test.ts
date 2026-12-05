@@ -795,7 +795,11 @@ describe("Step timeouts and end reasons", () => {
 		mockRunRuntime.mockResolvedValue(
 			failed("usage-limit", {
 				durationMs: 2000,
-				usageLimit: { resetsAt: Date.UTC(2026, 11, 7), limitType: "seven_day", message: "You've hit your weekly limit" },
+				usageLimit: {
+					resetsAt: Date.UTC(2026, 11, 7),
+					limitType: "seven_day",
+					message: "You've hit your weekly limit",
+				},
 			}),
 		);
 		const { result, progress } = await runRalph(ralphStep());
@@ -811,7 +815,9 @@ describe("Step timeouts and end reasons", () => {
 	});
 
 	it("stops after two quick failures in a row", async () => {
-		mockRunRuntime.mockResolvedValue(failed("error", { durationMs: 3000, stderr: "API Error: 500" }));
+		mockRunRuntime.mockResolvedValue(
+			failed("error", { durationMs: 3000, stderr: "API Error: 500" }),
+		);
 		const { result } = await runRalph(ralphStep({ maxIterations: 10 }));
 		expect(result.success).toBe(false);
 		expect(mockRunRuntime).toHaveBeenCalledTimes(2);
@@ -854,7 +860,9 @@ describe("Step timeouts and end reasons", () => {
 		);
 		expect(result.success).toBe(false);
 		expect(mockRunRuntime).toHaveBeenCalledTimes(1);
-		expect(result.error).toContain("usage limit reached (You've hit your limit; resets at unknown)");
+		expect(result.error).toContain(
+			"usage limit reached (You've hit your limit; resets at unknown)",
+		);
 	});
 
 	it("prompt step reports the timeout reason", async () => {

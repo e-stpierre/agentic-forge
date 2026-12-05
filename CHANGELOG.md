@@ -14,6 +14,7 @@
 - Added token usage to the completion log entry of prompt steps
 - Fixed timeouts leaving child processes running: the whole process tree of the coding agent is now killed (`taskkill /T` on Windows)
 - Updated docs and workflow-builder references for opt-in timeouts, the recommended 240-minute value, and usage limit handling
+- **Upgrading:** workflow copies made by `af init` keep their old `timeout-minutes` values, and those values are now enforced (for example, a 120-minute cap on a whole `ralph-loop` run). Refresh them with `af init --workflows-only --force` (overwrites local edits), or delete the `timeout-minutes` lines by hand
 
 ## 0.11.0
 

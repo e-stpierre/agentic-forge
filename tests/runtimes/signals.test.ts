@@ -55,7 +55,12 @@ describe("detectUsageLimit", () => {
 				type: "assistant",
 				error: "rate_limit",
 				message: {
-					content: [{ type: "text", text: "You've hit your 5-hour limit · resets 2:30am (America/Toronto)" }],
+					content: [
+						{
+							type: "text",
+							text: "You've hit your 5-hour limit · resets 2:30am (America/Toronto)",
+						},
+					],
 				},
 			},
 			NOW,
@@ -75,7 +80,11 @@ describe("detectUsageLimit", () => {
 		const limit = detectUsageLimit(
 			{
 				type: "turn.failed",
-				error: { type: "usage_limit_reached", message: "You've hit your usage limit.", resets_in_seconds: 600 },
+				error: {
+					type: "usage_limit_reached",
+					message: "You've hit your usage limit.",
+					resets_in_seconds: 600,
+				},
 			},
 			NOW,
 		);
@@ -94,7 +103,9 @@ describe("detectUsageLimit", () => {
 		const limit = detectUsageLimit(
 			{
 				type: "assistant",
-				message: { content: [{ type: "text", text: "Handle usage_limit_reached when you hit your limit" }] },
+				message: {
+					content: [{ type: "text", text: "Handle usage_limit_reached when you hit your limit" }],
+				},
 			},
 			NOW,
 		);
@@ -129,7 +140,10 @@ describe("readRejectedRateLimit", () => {
 describe("UsageLimitTracker", () => {
 	it("does not report a hint alone as a limit", () => {
 		const tracker = new UsageLimitTracker();
-		tracker.observe({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: RESET / 1000 } });
+		tracker.observe({
+			type: "rate_limit_event",
+			rate_limit_info: { status: "rejected", resetsAt: RESET / 1000 },
+		});
 		expect(tracker.limit).toBeNull();
 		expect(tracker.unconfirmedHint?.resetsAt).toBe(RESET);
 	});
@@ -149,8 +163,13 @@ describe("UsageLimitTracker", () => {
 
 describe("detectUsageLimitInText", () => {
 	it("finds the limit line in stderr", () => {
-		const limit = detectUsageLimitInText("some log\nYou've hit your weekly limit · resets Dec 7, 2:30am (America/Toronto)\n", NOW);
-		expect(limit?.message).toBe("You've hit your weekly limit · resets Dec 7, 2:30am (America/Toronto)");
+		const limit = detectUsageLimitInText(
+			"some log\nYou've hit your weekly limit · resets Dec 7, 2:30am (America/Toronto)\n",
+			NOW,
+		);
+		expect(limit?.message).toBe(
+			"You've hit your weekly limit · resets Dec 7, 2:30am (America/Toronto)",
+		);
 		expect(limit?.resetsAt).toBe(Date.UTC(2026, 11, 7, 7, 30));
 	});
 
@@ -163,7 +182,9 @@ describe("parseResetTime", () => {
 	it("rolls a past wall time over to the next day", () => {
 		// 2:30am Toronto already passed at 08:00 UTC (3:00am Toronto)
 		const now = Date.UTC(2026, 11, 4, 8, 0);
-		expect(parseResetTime("resets 2:30am (America/Toronto)", now)).toBe(Date.UTC(2026, 11, 5, 7, 30));
+		expect(parseResetTime("resets 2:30am (America/Toronto)", now)).toBe(
+			Date.UTC(2026, 11, 5, 7, 30),
+		);
 	});
 
 	it("handles a time zone in daylight saving time", () => {
@@ -218,7 +239,11 @@ describe("planUsageLimitWait", () => {
 	});
 
 	it("does not wait when waiting is disabled", () => {
-		const plan = planUsageLimitWait({ resetsAt: RESET, limitType: null, message: "" }, { ...policy, wait: false }, NOW);
+		const plan = planUsageLimitWait(
+			{ resetsAt: RESET, limitType: null, message: "" },
+			{ ...policy, wait: false },
+			NOW,
+		);
 		expect(plan.wait).toBe(false);
 	});
 });
@@ -241,12 +266,24 @@ describe("UsageTracker", () => {
 		tracker.observe({
 			type: "assistant",
 			parent_tool_use_id: null,
-			message: { usage: { input_tokens: 10, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 1000 } },
+			message: {
+				usage: {
+					input_tokens: 10,
+					cache_read_input_tokens: 90_000,
+					cache_creation_input_tokens: 1000,
+				},
+			},
 		});
 		tracker.observe({
 			type: "assistant",
 			parent_tool_use_id: "toolu_1",
-			message: { usage: { input_tokens: 10, cache_read_input_tokens: 500_000, cache_creation_input_tokens: 0 } },
+			message: {
+				usage: {
+					input_tokens: 10,
+					cache_read_input_tokens: 500_000,
+					cache_creation_input_tokens: 0,
+				},
+			},
 		});
 		tracker.observe({
 			type: "result",
@@ -272,8 +309,14 @@ describe("UsageTracker", () => {
 
 	it("sums Codex turn usage", () => {
 		const tracker = new UsageTracker();
-		tracker.observe({ type: "turn.completed", usage: { input_tokens: 1000, cached_input_tokens: 800, output_tokens: 50 } });
-		tracker.observe({ type: "turn.completed", usage: { input_tokens: 3000, cached_input_tokens: 2000, output_tokens: 70 } });
+		tracker.observe({
+			type: "turn.completed",
+			usage: { input_tokens: 1000, cached_input_tokens: 800, output_tokens: 50 },
+		});
+		tracker.observe({
+			type: "turn.completed",
+			usage: { input_tokens: 3000, cached_input_tokens: 2000, output_tokens: 70 },
+		});
 		const usage = tracker.snapshot();
 		expect(usage?.inputTokens).toBe(1200);
 		expect(usage?.cacheReadTokens).toBe(2800);

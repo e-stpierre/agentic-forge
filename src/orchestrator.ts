@@ -685,7 +685,9 @@ export class WorkflowOrchestrator {
 				sandbox: getSandboxMode(this.config),
 				usageLimit: getUsageLimitPolicy(this.config),
 				onNotice: (level, message) =>
-					level === "warning" ? logger.warning(step.name, message) : logger.info(step.name, message),
+					level === "warning"
+						? logger.warning(step.name, message)
+						: logger.info(step.name, message),
 			});
 
 			if (!result.success) {

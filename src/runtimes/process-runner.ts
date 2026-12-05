@@ -71,7 +71,10 @@ export async function runRuntime(
 		const limit = result.usageLimit;
 		const resetText = limit.resetsAt ? new Date(limit.resetsAt).toISOString() : "unknown";
 		if (!policy) {
-			options.onNotice?.("warning", `Usage limit reached (resets at ${resetText}); waiting is disabled`);
+			options.onNotice?.(
+				"warning",
+				`Usage limit reached (resets at ${resetText}); waiting is disabled`,
+			);
 			return result;
 		}
 		const plan = planUsageLimitWait(limit, policy, runnerTimers.now(), options.deadline ?? null);
@@ -143,8 +146,19 @@ async function runRuntimeOnce(
 
 	if (timeoutMs !== null && timeoutMs <= 0) {
 		// Deadline already passed: do not start the process
-		const result = adapter.buildFinalResult(1, "", "Workflow timeout reached before the call started", options);
-		return { ...result, success: false, endKind: "workflow-timeout", durationMs: 0, timeoutMinutes: null };
+		const result = adapter.buildFinalResult(
+			1,
+			"",
+			"Workflow timeout reached before the call started",
+			options,
+		);
+		return {
+			...result,
+			success: false,
+			endKind: "workflow-timeout",
+			durationMs: 0,
+			timeoutMinutes: null,
+		};
 	}
 
 	return new Promise((resolve) => {
@@ -371,8 +385,7 @@ async function runRuntimeOnce(
 			if (!usageLimit && !result.success && !timedOut) {
 				const shortStdout = finalOutput.length < 2000 ? finalOutput : "";
 				usageLimit =
-					detectUsageLimitInText(`${stderrData}\n${shortStdout}`) ??
-					limitTracker.unconfirmedHint;
+					detectUsageLimitInText(`${stderrData}\n${shortStdout}`) ?? limitTracker.unconfirmedHint;
 			}
 
 			let endKind: RuntimeEndKind;
