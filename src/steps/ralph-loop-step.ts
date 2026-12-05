@@ -12,11 +12,13 @@ import {
 	createRalphState,
 	deactivateRalphState,
 	detectCompletionPromise,
+	findInterruptedIteration,
 	loadRalphState,
+	readRalphIterationRecords,
 	updateRalphIteration,
 } from "../ralph-loop.js";
 import { runRuntime } from "../runtimes/process-runner.js";
-import { formatUsage } from "../runtimes/signals.js";
+import { buildInterruptionNote, formatUsage } from "../runtimes/signals.js";
 import type { StepDefinition, WorkflowProgress } from "../types.js";
 import {
 	type StepContext,
@@ -84,10 +86,19 @@ export class RalphLoopStepExecutor extends StepExecutor {
 		// Check for existing ralph state to resume from
 		const existingState = loadRalphState(progress.workflowId, step.name, outputDir);
 		let startIteration: number;
+		// A resumed iteration that a usage limit or the timeout cut off is told so
+		let resumeNote = "";
 		if (existingState?.active) {
 			startIteration = existingState.iteration;
 			logger.info(step.name, `Resuming Ralph loop from iteration ${startIteration}`);
 			console.info(`Resuming Ralph loop from iteration ${startIteration}`);
+			const interruption = findInterruptedIteration(
+				readRalphIterationRecords(step.name, outputDir),
+				startIteration,
+			);
+			if (interruption) {
+				resumeNote = buildInterruptionNote(interruption.reason, interruption.stoppedAt, new Date());
+			}
 		} else {
 			startIteration = 1;
 		}
@@ -140,7 +151,7 @@ export class RalphLoopStepExecutor extends StepExecutor {
 			}
 
 			const systemMessage = buildRalphSystemMessage(iteration, maxIterations, completionPromise);
-			const fullPrompt = `${systemMessage}${prompt}`;
+			const fullPrompt = `${iteration === startIteration ? resumeNote : ""}${systemMessage}${prompt}`;
 
 			// Display iteration header BEFORE running runtime
 			console.ralphIterationStart(step.name, iteration, maxIterations);

@@ -712,3 +712,85 @@ describe("WorkflowOrchestrator.run", () => {
 		expect(progress.status).toBe(WORKFLOW_STATUS.COMPLETED);
 	});
 });
+
+// --- executeRalphLoopStep (via private access) ---
+
+describe("executeRalphLoopStep", () => {
+	let orchestrator: InstanceType<typeof WorkflowOrchestrator>;
+
+	afterEach(() => {
+		orchestrator.dispose();
+	});
+
+	async function runLoop(stdoutOrResult: Record<string, unknown>) {
+		const { Writable } = await import("node:stream");
+		const { ConsoleOutput } = await import("../src/console.js");
+		const { WorkflowLogger } = await import("../src/logging/logger.js");
+		const { loadRalphState } = await import("../src/ralph-loop.js");
+		mockRunRuntime.mockResolvedValue({
+			returncode: 0,
+			stderr: "",
+			success: true,
+			endKind: "completed",
+			...stdoutOrResult,
+		});
+		orchestrator = new WorkflowOrchestrator(tempDir);
+		const step = makeStep({
+			name: "loop",
+			type: "ralph-loop",
+			prompt: "Do the next unit",
+			completionPromise: "DONE",
+		});
+		const progress = createProgress("wf-ralph", "test-workflow", ["loop"], {});
+		const consoleOut = new ConsoleOutput(
+			new Writable({
+				write(_c, _e, cb) {
+					cb();
+				},
+			}),
+		);
+		const run = (
+			orchestrator as unknown as {
+				executeRalphLoopStep: (...args: unknown[]) => Promise<void>;
+			}
+		).executeRalphLoopStep;
+		await run.call(
+			orchestrator,
+			makeWorkflow([step]),
+			step,
+			progress,
+			new WorkflowLogger("wf-ralph", tempDir),
+			consoleOut,
+		);
+		const { getOutputDir } = await import("../src/paths.js");
+		const config = (orchestrator as unknown as { config: Record<string, unknown> }).config;
+		const outputDir = getOutputDir("wf-ralph", config, tempDir);
+		const failed = progress.completedSteps.find((s) => s.name === "loop");
+		return { failed, state: loadRalphState("wf-ralph", "loop", outputDir), progress };
+	}
+
+	it("fails on a usage limit and keeps the loop resumable", async () => {
+		const { failed, state } = await runLoop({
+			success: false,
+			stdout: "",
+			endKind: "usage-limit",
+			usageLimit: { resetsAt: null, limitType: "seven_day", message: "weekly limit" },
+		});
+		expect(mockRunRuntime).toHaveBeenCalledOnce();
+		expect(failed?.status).toBe("failed");
+		expect(failed?.error).toContain("Ralph loop stopped at iteration 1");
+		expect(failed?.error).not.toContain("Max iterations");
+		expect(state?.active).toBe(true);
+		expect(state?.iteration).toBe(1);
+	});
+
+	it("fails on the failure signal instead of iterating on", async () => {
+		const { failed, state } = await runLoop({
+			stdout: '{"ralph_failed": true, "reason": "blocked on the owner"}',
+		});
+		expect(mockRunRuntime).toHaveBeenCalledOnce();
+		expect(failed?.status).toBe("failed");
+		expect(failed?.error).toBe("Ralph loop failed: blocked on the owner");
+		expect(state?.active).toBe(false);
+	});
+});

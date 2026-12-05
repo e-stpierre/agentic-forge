@@ -157,6 +157,26 @@ export function readRalphIterationRecords(
 		});
 }
 
+/** End kinds that cut an iteration off before the agent finished it. */
+const INTERRUPTED_END_KINDS = new Set(["usage-limit", "workflow-timeout"]);
+
+/**
+ * The interruption of `iteration` when it was the last iteration recorded and
+ * a usage limit or the workflow timeout cut it off: `af resume` runs it again.
+ */
+export function findInterruptedIteration(
+	records: RalphIterationRecord[],
+	iteration: number,
+): { reason: string; stoppedAt: Date } | null {
+	const last = records.at(-1);
+	if (!last || last.iteration !== iteration || !INTERRUPTED_END_KINDS.has(last.endKind)) {
+		return null;
+	}
+	const started = Date.parse(last.startedAt);
+	if (!Number.isFinite(started)) return null;
+	return { reason: last.reason, stoppedAt: new Date(started + (last.durationMs ?? 0)) };
+}
+
 // --- Internal helpers ---
 
 function saveRalphState(
@@ -239,6 +259,23 @@ export function detectCompletionPromise(output: string, expectedPromise: string)
 				const data = JSON.parse(match[1].trim());
 				if (typeof data !== "object" || data === null) continue;
 
+				// A completion that reports failure (isSuccess: false, the session
+				// output contract) ended blocked or unsuccessful: not a success
+				if (data.ralph_complete && data.isSuccess === false) {
+					return {
+						isComplete: true,
+						promiseMatched: false,
+						promiseValue: String(data.promise ?? ""),
+						output,
+						isFailed: true,
+						failureReason: String(
+							data.context ||
+								data.reason ||
+								"the agent ended the task unsuccessful (isSuccess: false)",
+						),
+					};
+				}
+
 				// Check for completion signal
 				if (data.ralph_complete) {
 					const promiseValue = String(data.promise ?? "");
@@ -303,7 +340,7 @@ When your task is FULLY complete, output a JSON block:
 \`\`\`
 
 **Failure Signal:**
-Only output this after exhausting ALL alternatives (see retry rules below):
+Output this when the task cannot go on without a human (blocked on a decision or an external failure), or for a failing tool only after exhausting ALL alternatives (see retry rules below). A task that ended blocked or unsuccessful gets this signal, never the completion signal:
 \`\`\`json
 {
   "ralph_failed": true,

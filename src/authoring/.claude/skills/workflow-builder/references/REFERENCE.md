@@ -49,7 +49,7 @@ The legacy config key `defaults.timeoutMinutes` is ignored; set timeouts in the 
 
 ### Usage Limits
 
-When the coding agent reports a usage limit (Claude 5-hour or weekly limit, Codex usage limit), af waits until the limit resets plus a buffer, then runs the same call again. The wait does not count as a retry or a ralph iteration. When the reset is further away than `usageLimit.maxWaitMinutes` (default 360), or past the workflow timeout, the workflow stops with a clear message instead, and `af resume <workflow-id>` continues it later. See `usageLimit` in the configuration docs.
+When the coding agent reports a usage limit (Claude 5-hour or weekly limit, Codex usage limit), af waits until the limit resets plus a buffer, then runs the same call again. The wait does not count as a retry or a ralph iteration. When the reset is further away than `usageLimit.maxWaitMinutes` (default 360), or past the workflow timeout, the workflow stops with a clear message instead, and `af resume <workflow-id>` continues it later (`null` lifts the cap). The call that runs after a wait or a resume gets a note before its prompt saying it resumes an interrupted run and how long the idle gap was. See `usageLimit` in the configuration docs.
 
 **Model names are runtime-specific:**
 

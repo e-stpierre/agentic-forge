@@ -40,8 +40,8 @@ export interface TokenUsage {
 export interface UsageLimitPolicy {
 	/** Wait for the limit to reset and retry the call. */
 	wait: boolean;
-	/** Longest single wait; a later reset stops the workflow instead. */
-	maxWaitMinutes: number;
+	/** Longest single wait; a later reset stops the workflow instead. null: no cap. */
+	maxWaitMinutes: number | null;
 	/** Extra minutes added after the reset time. */
 	bufferMinutes: number;
 	/** Wait used when the reset time cannot be read. */
@@ -411,7 +411,7 @@ export function planUsageLimitWait(
 			: policy.fallbackWaitMinutes * 60_000;
 	const resumeAt = now + waitMs;
 
-	if (waitMs > policy.maxWaitMinutes * 60_000) {
+	if (policy.maxWaitMinutes !== null && waitMs > policy.maxWaitMinutes * 60_000) {
 		return noWait(
 			`the limit resets after the maximum wait of ${policy.maxWaitMinutes} min (usageLimit.maxWaitMinutes)`,
 		);
@@ -420,6 +420,23 @@ export function planUsageLimitWait(
 		return noWait("the limit resets after the workflow timeout");
 	}
 	return { wait: true, waitMs, resumeAt, reason: null };
+}
+
+/**
+ * Note prepended to a prompt that runs again after its earlier run was cut off
+ * (a usage limit, the workflow timeout). The agent starts in a fresh session:
+ * the note tells it the earlier work is in the working tree, and that the gap
+ * was idle, so a tool that measures elapsed time can leave it out.
+ */
+export function buildInterruptionNote(reason: string, stoppedAt: Date, resumedAt: Date): string {
+	const idleMinutes = Math.max(0, Math.round((resumedAt.getTime() - stoppedAt.getTime()) / 60_000));
+	return `## Resumed after an interruption
+
+An earlier run of this same prompt was stopped at ${stoppedAt.toISOString()} (${reason}) and this run started at ${resumedAt.toISOString()}, ${idleMinutes} min later, in a fresh session. Nothing ran in between: those ${idleMinutes} min were idle, not time spent on the task. The earlier run's work is in the working tree, its commits and any state files it wrote: continue from there instead of starting over. When a tool resumes a run it tracks (for example with a \`--resume\` option), resume it.
+
+---
+
+`;
 }
 
 /** Read the usage limit policy from config (`usageLimit` section). */
@@ -431,7 +448,11 @@ export function getUsageLimitPolicy(config: Record<string, unknown>): UsageLimit
 	};
 	return {
 		wait: typeof section.wait === "boolean" ? section.wait : DEFAULT_USAGE_LIMIT_POLICY.wait,
-		maxWaitMinutes: num("maxWaitMinutes", DEFAULT_USAGE_LIMIT_POLICY.maxWaitMinutes),
+		// null lifts the cap: wait for any reset, a weekly one included
+		maxWaitMinutes:
+			section.maxWaitMinutes === null
+				? null
+				: num("maxWaitMinutes", DEFAULT_USAGE_LIMIT_POLICY.maxWaitMinutes ?? 0),
 		bufferMinutes: num("bufferMinutes", DEFAULT_USAGE_LIMIT_POLICY.bufferMinutes),
 		fallbackWaitMinutes: num("fallbackWaitMinutes", DEFAULT_USAGE_LIMIT_POLICY.fallbackWaitMinutes),
 	};

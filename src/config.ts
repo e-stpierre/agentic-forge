@@ -182,6 +182,8 @@ export function setConfigValue(
 		parsedValue = true;
 	} else if (value.toLowerCase() === "false") {
 		parsedValue = false;
+	} else if (value.toLowerCase() === "null") {
+		parsedValue = null;
 	} else if (/^\d+$/.test(value)) {
 		parsedValue = Number.parseInt(value, 10);
 	}

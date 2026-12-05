@@ -3,6 +3,7 @@ import {
 	DEFAULT_USAGE_LIMIT_POLICY,
 	UsageLimitTracker,
 	UsageTracker,
+	buildInterruptionNote,
 	detectUsageLimit,
 	detectUsageLimitInText,
 	formatUsage,
@@ -238,6 +239,17 @@ describe("planUsageLimitWait", () => {
 		expect(plan.reason).toContain("workflow timeout");
 	});
 
+	it("waits for any reset when maxWaitMinutes is null", () => {
+		const resetsAt = NOW + 3 * 86_400_000;
+		const plan = planUsageLimitWait(
+			{ resetsAt, limitType: "seven_day", message: "" },
+			{ ...policy, maxWaitMinutes: null },
+			NOW,
+		);
+		expect(plan.wait).toBe(true);
+		expect(plan.resumeAt).toBe(resetsAt + 5 * 60_000);
+	});
+
 	it("does not wait when waiting is disabled", () => {
 		const plan = planUsageLimitWait(
 			{ resetsAt: RESET, limitType: null, message: "" },
@@ -257,6 +269,23 @@ describe("getUsageLimitPolicy", () => {
 		expect(
 			getUsageLimitPolicy({ usageLimit: { wait: false, maxWaitMinutes: 60, bufferMinutes: -1 } }),
 		).toEqual({ ...DEFAULT_USAGE_LIMIT_POLICY, wait: false, maxWaitMinutes: 60 });
+	});
+
+	it("reads a null maxWaitMinutes as no cap", () => {
+		expect(getUsageLimitPolicy({ usageLimit: { maxWaitMinutes: null } }).maxWaitMinutes).toBeNull();
+	});
+});
+
+describe("buildInterruptionNote", () => {
+	it("names the stop, the resume and the idle minutes", () => {
+		const note = buildInterruptionNote(
+			"usage limit",
+			new Date("2026-12-05T08:32:00Z"),
+			new Date("2026-12-05T17:32:00Z"),
+		);
+		expect(note).toContain("stopped at 2026-12-05T08:32:00.000Z (usage limit)");
+		expect(note).toContain("started at 2026-12-05T17:32:00.000Z, 540 min later");
+		expect(note).toContain("those 540 min were idle");
 	});
 });
 

@@ -9,6 +9,7 @@ import {
 	deactivateRalphState,
 	deleteRalphState,
 	detectCompletionPromise,
+	findInterruptedIteration,
 	getRalphStatePath,
 	loadRalphState,
 	parseRalphState,
@@ -328,6 +329,55 @@ Also has failure:
 		expect(result.isComplete).toBe(true);
 		expect(result.promiseMatched).toBe(true);
 		expect(result.isFailed).toBe(false);
+	});
+});
+
+describe("detectCompletionPromise with isSuccess", () => {
+	it("treats a completion that reports isSuccess false as a failure", () => {
+		const output = `Blocked.
+\`\`\`json
+${JSON.stringify({
+	sessionId: "s1",
+	isSuccess: false,
+	context: "Milestone halted on its budget",
+	ralph_complete: true,
+	promise: "COMPLETED",
+})}
+\`\`\``;
+		const result = detectCompletionPromise(output, "COMPLETED");
+		expect(result.isFailed).toBe(true);
+		expect(result.promiseMatched).toBe(false);
+		expect(result.failureReason).toBe("Milestone halted on its budget");
+	});
+
+	it("keeps a completion with isSuccess true a success", () => {
+		const output = '{"isSuccess": true, "ralph_complete": true, "promise": "DONE"}';
+		const result = detectCompletionPromise(output, "DONE");
+		expect(result.isFailed).toBe(false);
+		expect(result.promiseMatched).toBe(true);
+	});
+});
+
+describe("findInterruptedIteration", () => {
+	const record = (iteration: number, endKind: string) => ({
+		iteration,
+		startedAt: "2026-12-05T06:54:22.994Z",
+		durationMs: 60_000,
+		endKind,
+		reason: `${endKind} reason`,
+		usage: null,
+	});
+
+	it("returns the stop time of a last iteration cut by a usage limit", () => {
+		const found = findInterruptedIteration([record(4, "completed"), record(5, "usage-limit")], 5);
+		expect(found?.reason).toBe("usage-limit reason");
+		expect(found?.stoppedAt.toISOString()).toBe("2026-12-05T06:55:22.994Z");
+	});
+
+	it("returns null for a completed iteration or another iteration", () => {
+		expect(findInterruptedIteration([record(5, "completed")], 5)).toBeNull();
+		expect(findInterruptedIteration([record(4, "usage-limit")], 5)).toBeNull();
+		expect(findInterruptedIteration([], 1)).toBeNull();
 	});
 });
 
