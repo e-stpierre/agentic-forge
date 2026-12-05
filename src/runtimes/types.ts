@@ -1,16 +1,39 @@
 /** Runtime abstraction types for multi-runtime support. */
 
 import type { ConsoleOutput } from "../console.js";
+import type { TokenUsage, UsageLimitInfo, UsageLimitPolicy } from "./signals.js";
 
 /** Supported runtime identifiers. */
 export type RuntimeId = "claude" | "codex";
+
+/** Why a runtime call ended. */
+export type RuntimeEndKind =
+	| "completed"
+	| "error"
+	| "timeout"
+	| "workflow-timeout"
+	| "usage-limit"
+	| "spawn-error";
+
+/** Notice emitted by the runner (usage limit waits), for the caller's log. */
+export type RuntimeNotice = (level: "info" | "warning", message: string) => void;
 
 /** Options passed to runtime execution. */
 export interface RuntimeRunOptions {
 	prompt: string;
 	cwd?: string | null;
 	model?: string;
+	/** Step timeout in seconds. null or undefined: no step timeout. */
 	timeout?: number | null;
+	/** Workflow deadline (epoch milliseconds). null or undefined: no workflow timeout. */
+	deadline?: number | null;
+	/**
+	 * Usage limit policy. Undefined uses the default policy (wait with a cap);
+	 * null disables waiting, so the call returns with `usageLimit` set.
+	 */
+	usageLimit?: UsageLimitPolicy | null;
+	/** Receives usage limit notices for the caller's log. */
+	onNotice?: RuntimeNotice | null;
 	printOutput?: boolean;
 	skipPermissions?: boolean;
 	allowedTools?: string[] | null;
@@ -32,6 +55,16 @@ export interface RuntimeResult {
 	model: string | null;
 	success: boolean;
 	sessionOutput: SessionOutput;
+	/** Why the call ended (set by the process runner). */
+	endKind?: RuntimeEndKind;
+	/** Wall-clock duration of the call in milliseconds (set by the process runner). */
+	durationMs?: number;
+	/** Usage limit reported by the runtime, when the call hit one. */
+	usageLimit?: UsageLimitInfo | null;
+	/** Token usage reported by the runtime stream, when available. */
+	usage?: TokenUsage | null;
+	/** Timeout that ended the call, in minutes (for timeout end kinds). */
+	timeoutMinutes?: number | null;
 }
 
 /** Parsed streaming event, normalized across runtimes. */
